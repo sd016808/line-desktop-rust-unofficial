@@ -62,7 +62,8 @@ import { initNotes, openNotes } from "./notes";
 import { isPinned, loadPins, sortChats, togglePin } from "./pins";
 import { initProfiles, openProfile } from "./profile";
 import { ChatSearch } from "./search";
-import { StickerPicker, stickerImage } from "./stickers";
+import { stickerImage, stickerView } from "./sticker-text";
+import { StickerPicker } from "./stickers";
 import { initTray, setCloseToTray, traySettings } from "./tray";
 
 const PAGE_SIZE = 50;
@@ -1257,19 +1258,14 @@ function messageBody(message: MessageItem): HTMLElement {
   if (message.unsent) {
     return el("div", "bubble placeholder-bubble", message.isMine ? "你已收回訊息" : "已收回訊息");
   }
-  if (message.contentType === "STICKER" && message.stickerUrl) {
-    const box = el("div", "sticker");
-    const img = el("img");
-    img.alt = "[貼圖]";
-    img.loading = "lazy";
-    img.referrerPolicy = "no-referrer";
-    img.draggable = false;
-    img.src = message.stickerUrl;
-    img.addEventListener("error", () => {
+  if (message.contentType === "STICKER" && message.sticker) {
+    const { sticker } = message;
+    const box = el("div", sticker.kind ? "sticker worded" : "sticker");
+    if (sticker.text) box.title = sticker.text;
+    box.append(stickerView(sticker, sticker.animated, () => {
       box.className = "bubble placeholder-bubble";
-      box.textContent = "[貼圖]";
-    });
-    box.append(img);
+      box.textContent = message.preview || "[貼圖]";
+    }));
     return box;
   }
   if (message.contentType === "NONE" && !message.decryptFailed) {
@@ -1936,7 +1932,7 @@ async function sendSticker(sticker: StickerInfo) {
     contentType: "STICKER",
     sticker,
     stickerUrl: stickerImage(sticker.stickerId, sticker.animated),
-    preview: "[貼圖]",
+    preview: sticker.text ? `[貼圖] ${sticker.text.replace(/\s+/g, " ")}` : "[貼圖]",
     replyTo,
   });
   try {

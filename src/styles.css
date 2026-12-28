@@ -499,11 +499,36 @@ button.link {
   font-style: italic;
 }
 
-.sticker img {
+.sticker > img {
   display: block;
   width: 120px;
   height: 120px;
   object-fit: contain;
+}
+
+/* Stickers with words: larger, so that the words can be read. */
+.sticker.worded > img,
+.sticker.worded .sticker-layers {
+  width: 168px;
+  height: 142px;
+}
+
+/* The picture and its words, exactly on top of each other. */
+.sticker-layers {
+  display: grid;
+}
+
+.sticker-layers > * {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.sticker-layers > [hidden] {
+  display: none;
 }
 
 .msg-meta {
@@ -940,7 +965,12 @@ button.link {
   border-color: var(--accent);
 }
 
-.sticker-cell img {
+.sticker-cell .sticker-layers {
+  width: 72px;
+  height: 72px;
+}
+
+.sticker-cell > img {
   max-width: 72px;
   max-height: 72px;
   object-fit: contain;
@@ -970,10 +1000,62 @@ button.link {
   font-size: 12px;
 }
 
-.sticker-preview img {
+.sticker-send {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.sticker-send > img,
+.sticker-send > .sticker-layers {
   width: 150px;
   height: 150px;
   object-fit: contain;
+}
+
+.sticker-send > .sticker-layers:has(canvas) {
+  width: 240px;
+  height: 200px;
+}
+
+.sticker-text {
+  width: 240px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  resize: none;
+}
+
+.sticker-text:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.sticker-note {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 2px 4px 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.sticker-note .link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: inherit;
 }
 
 /* ---------- drag & drop ---------- */

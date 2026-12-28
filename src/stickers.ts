@@ -1,14 +1,13 @@
 // The sticker picker: the account's sticker packages, their stickers, and recently used ones.
 // The first click on a sticker previews it; clicking the preview (or the sticker again) sends it.
 import { type OwnedPackage, type PackageDetail, type StickerInfo, request } from "./api";
+import { type MessageStickerView, messageStickerView, stickerImage, stickerView } from "./sticker-text";
 
 const CDN = "https://stickershop.line-scdn.net/stickershop/v1";
 const RECENT_MAX = 32;
 const RECENT_TAB = "recent";
-
-export function stickerImage(stickerId: string, animated = false): string {
-  return `${CDN}/sticker/${stickerId}/android/${animated ? "sticker_animation.png" : "sticker.png"}`;
-}
+/** What the phone allows on a message sticker. */
+const TEXT_MAX = 100;
 
 const packageIcon = (packageId: string) => `${CDN}/product/${packageId}/android/tab_on.png`;
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -23,16 +22,6 @@ function status(text: string): HTMLElement {
   node.className = "sticker-status";
   node.textContent = text;
   return node;
-}
-
-function stickerImg(sticker: StickerInfo): HTMLImageElement {
-  const img = document.createElement("img");
-  img.alt = "貼圖";
-  img.loading = "lazy";
-  img.referrerPolicy = "no-referrer";
-  img.draggable = false;
-  img.src = stickerImage(sticker.stickerId);
-  return img;
 }
 
 interface PickerUi {
@@ -50,17 +39,16 @@ export class StickerPicker {
   #active = RECENT_TAB;
   #shown: StickerInfo[] = [];
   #selected: StickerInfo | null = null;
-  #preview: HTMLButtonElement;
+  #preview: HTMLElement;
+  /** Words typed for a message sticker; kept while other stickers are tried with them. */
+  #text = "";
 
   constructor(ui: PickerUi, onSend: (sticker: StickerInfo) => void) {
     this.#ui = ui;
     this.#onSend = onSend;
-    this.#preview = document.createElement("button");
-    this.#preview.type = "button";
+    this.#preview = document.createElement("div");
     this.#preview.className = "sticker-preview";
-    this.#preview.title = "點一下傳送";
     this.#preview.hidden = true;
-    this.#preview.addEventListener("click", () => this.#sendSelected());
     ui.panel.append(this.#preview);
 
     // Many packages overflow the tab bar sideways; let the normal mouse wheel scroll it.
@@ -112,6 +100,7 @@ export class StickerPicker {
 
   close(): void {
     this.#ui.panel.hidden = true;
+    this.#text = "";
     this.#select(null);
   }
 
@@ -139,13 +128,18 @@ export class StickerPicker {
   #recent(): StickerInfo[] {
     try {
       const value: unknown = JSON.parse(localStorage.getItem(this.#recentKey()) ?? "[]");
-      return Array.isArray(value) ? value.filter(isSticker) : [];
+      if (!Array.isArray(value)) return [];
+      // A package's text may have been changed on the phone since: use the one it has now.
+      return value.filter(isSticker).map((sticker) => {
+        const pkg = this.#packages?.find((p) => p.packageId === sticker.packageId);
+        return pkg?.kind ? { ...sticker, animated: false, kind: pkg.kind, nameText: pkg.nameText } : sticker;
+      });
     } catch {
       return [];
     }
   }
 
-  #remember(sticker: StickerInfo): void {
+  #remember({ text: _words, ...sticker }: StickerInfo): void {
     const list = [sticker, ...this.#recent().filter((s) => s.stickerId !== sticker.stickerId)];
     localStorage.setItem(this.#recentKey(), JSON.stringify(list.slice(0, RECENT_MAX)));
   }
@@ -210,13 +204,51 @@ export class StickerPicker {
           packageId: pkg.packageId,
           stickerId,
           version,
-          animated: detail.animated,
+          animated: detail.animated && !pkg.kind,
+          kind: pkg.kind,
+          nameText: pkg.nameText,
         })),
         "這個貼圖包沒有貼圖",
       );
+      if (pkg.kind) this.#ui.grid.prepend(this.#textNote(pkg));
     } catch (e) {
       if (this.#active === tab) this.#ui.grid.replaceChildren(status(`無法載入這個貼圖包：${errText(e)}`));
     }
+  }
+
+  /** Says where the words of this package come from. */
+  #textNote(pkg: OwnedPackage): HTMLElement {
+    const note = document.createElement("div");
+    note.className = "sticker-note";
+    if (pkg.kind === "message") {
+      note.textContent = "可以打字的貼圖：點一張，輸入文字後傳送";
+      return note;
+    }
+    const words = document.createElement("span");
+    words.textContent = pkg.nameText ? `貼圖上的文字：${pkg.plainText || "（已設定）"}` : "還沒有設定貼圖上的文字";
+    const how = document.createElement("span");
+    how.textContent = "要換文字，請在手機的 LINE 上改，再按";
+    const again = document.createElement("button");
+    again.type = "button";
+    again.className = "link-btn";
+    again.textContent = "重新讀取";
+    again.addEventListener("click", async () => {
+      again.disabled = true;
+      again.textContent = "讀取中…";
+      const account = this.#account;
+      try {
+        const packages = await request<OwnedPackage[]>("stickers.owned", { refresh: true });
+        if (account !== this.#account) return;
+        this.#packages = packages;
+        if (this.#active === pkg.packageId) await this.#renderGrid();
+      } catch (e) {
+        again.disabled = false;
+        again.textContent = "重新讀取";
+        how.textContent = `讀取失敗：${errText(e)}`;
+      }
+    });
+    note.append(words, how, again);
+    return note;
   }
 
   #show(stickers: StickerInfo[], emptyText: string): void {
@@ -231,7 +263,9 @@ export class StickerPicker {
       cell.type = "button";
       cell.className = "sticker-cell";
       cell.dataset.index = String(index);
-      cell.append(stickerImg(sticker));
+      const view = stickerView(sticker, false);
+      for (const img of view instanceof HTMLImageElement ? [view] : view.querySelectorAll("img")) img.loading = "lazy";
+      cell.append(view);
       frag.append(cell);
     });
     this.#ui.grid.replaceChildren(frag);
@@ -256,18 +290,74 @@ export class StickerPicker {
       this.#preview.replaceChildren();
       return;
     }
-    const img = stickerImg(sticker);
-    img.loading = "eager";
-    img.src = stickerImage(sticker.stickerId, sticker.animated);
+    const send = document.createElement("button");
+    send.type = "button";
+    send.className = "sticker-send";
+    send.title = "點一下傳送";
+    send.addEventListener("click", () => this.#sendSelected());
     const hint = document.createElement("span");
     hint.textContent = "點一下傳送";
-    this.#preview.replaceChildren(img, hint);
+    if (sticker.kind !== "message") {
+      send.append(stickerView(sticker, sticker.animated), hint);
+      this.#preview.replaceChildren(send);
+      this.#preview.hidden = false;
+      return;
+    }
+    const view = messageStickerView(this.#withText(sticker));
+    send.append(view.node, hint);
+    const input = this.#textInput(sticker, view);
+    this.#preview.replaceChildren(send, input);
     this.#preview.hidden = false;
+    input.focus();
+  }
+
+  /** The field for the words on a message sticker. */
+  #textInput(sticker: StickerInfo, view: MessageStickerView): HTMLTextAreaElement {
+    const input = document.createElement("textarea");
+    input.className = "sticker-text";
+    input.rows = 2;
+    input.maxLength = TEXT_MAX;
+    input.setAttribute("aria-label", "貼圖上的文字");
+    input.placeholder = "輸入貼圖上的文字";
+    input.title = "Enter 傳送，Shift+Enter 換行。不輸入就用原本的文字";
+    input.value = this.#text;
+    const pkg = this.#packages?.find((p) => p.packageId === sticker.packageId);
+    if (pkg) {
+      this.#detail(pkg)
+        .then((detail) => {
+          const words = detail.defaultTexts[sticker.stickerId];
+          if (words) input.placeholder = words;
+        })
+        .catch(() => {});
+    }
+    input.addEventListener("input", () => {
+      this.#text = input.value;
+      view.setText(input.value);
+    });
+    input.addEventListener("keydown", (e) => {
+      // isComposing / 229: Enter that confirms an IME candidate must not send.
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        this.#sendSelected();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.#select(null);
+      }
+    });
+    return input;
+  }
+
+  #withText(sticker: StickerInfo): StickerInfo {
+    const text = this.#text.trim();
+    return sticker.kind === "message" && text ? { ...sticker, text } : sticker;
   }
 
   #sendSelected(): void {
-    const sticker = this.#selected;
-    if (!sticker) return;
+    if (!this.#selected) return;
+    const sticker = this.#withText(this.#selected);
+    if (sticker.text) this.#text = "";
     this.#select(null);
     this.#remember(sticker);
     this.#onSend(sticker);

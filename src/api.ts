@@ -119,6 +119,12 @@ export interface StickerInfo {
   stickerId: string;
   version: string;
   animated: boolean;
+  /** Stickers with words: one text for the whole package ("name"), or one per message. */
+  kind?: "name" | "message";
+  /** LINE's id for the picture of the package's text ("name"). */
+  nameText?: string;
+  /** The words on this sticker ("message"); without them it shows its default words. */
+  text?: string;
 }
 
 /** LINE's six reactions; OTHER is a paid (emoji pack) reaction or one newer than this app. */
@@ -219,6 +225,11 @@ export interface OwnedPackage {
   packageId: string;
   name: string;
   version: number;
+  /** Stickers with words of their own; see StickerInfo. */
+  kind?: "name" | "message";
+  /** The package's text and LINE's id for its picture ("name"), once set on the phone. */
+  plainText?: string;
+  nameText?: string;
 }
 
 export interface PackageDetail {
@@ -228,6 +239,8 @@ export interface PackageDetail {
   animated: boolean;
   sound: boolean;
   stickers: string[];
+  /** What message stickers say when nothing else is typed, by sticker id. */
+  defaultTexts: Record<string, string>;
 }
 
 export interface RestoreResult {

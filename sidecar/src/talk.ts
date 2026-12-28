@@ -38,6 +38,12 @@ export interface StickerInfo {
   stickerId: string;
   version: string;
   animated: boolean;
+  /** Stickers with words: one text for the whole package ("name"), or one per message. */
+  kind?: "name" | "message";
+  /** LINE's id for the picture of the package's text ("name"). */
+  nameText?: string;
+  /** The words on this sticker ("message"); without them it shows its default words. */
+  text?: string;
 }
 
 /** LINE's six reactions; OTHER is a paid (emoji pack) reaction or one newer than this app. */
@@ -212,14 +218,24 @@ async function decrypt(client: Client, raw: Message): Promise<{ message: Message
   return { message, failed: false };
 }
 
+/** LINE's id for the picture of a text: it becomes part of an address, so nothing else may pass. */
+export const NAME_TEXT_ID = /^\d{1,4}\.[0-9A-Za-z_-]{8,400}$/;
+/** What the phone allows on a message sticker. */
+const STICKER_TEXT_MAX = 100;
+
 function stickerInfo(meta: Record<string, string>): StickerInfo | undefined {
   const stickerId = meta.STKID;
   if (!stickerId || !/^\d+$/.test(stickerId)) return undefined;
+  const option = meta.STKOPT ?? "";
+  const kind = option === "CT" || meta.STK_MESSAGE ? "message" : option === "T" || meta.STK_IMG_TXT ? "name" : undefined;
   return {
     stickerId,
     packageId: /^\d+$/.test(meta.STKPKGID ?? "") ? meta.STKPKGID : "",
     version: meta.STKVER || "1",
-    animated: (meta.STKOPT ?? "").includes("A"),
+    animated: option.includes("A"),
+    ...(kind && { kind }),
+    ...(kind === "name" && NAME_TEXT_ID.test(meta.STK_IMG_TXT ?? "") && { nameText: meta.STK_IMG_TXT }),
+    ...(kind === "message" && meta.STK_MESSAGE && { text: meta.STK_MESSAGE.slice(0, 500) }),
   };
 }
 
@@ -351,6 +367,8 @@ function previewOf(contentType: string, meta: Record<string, string>, location?:
       return location?.title ? `[位置資訊] ${location.title}` : "[位置資訊]";
     case "CONTACT":
       return meta.displayName ? `[聯絡資訊] ${meta.displayName}` : "[聯絡資訊]";
+    case "STICKER":
+      return meta.STK_MESSAGE ? `[貼圖] ${meta.STK_MESSAGE.replace(/\s+/g, " ").trim().slice(0, 100)}` : "[貼圖]";
   }
   // Official accounts' cards and other rich messages carry a text version.
   if (meta.ALT_TEXT) return meta.ALT_TEXT;
@@ -746,17 +764,32 @@ export async function chatMembers(params: Record<string, unknown>): Promise<{ me
   return { members };
 }
 
-export async function sendSticker(params: Record<string, unknown>): Promise<MessageItem> {
-  const client = requireClient();
-  const me = myMid(client);
-  const chatId = requireString(params, "chatId");
-  const contentMetadata: Record<string, string> = {
+/** What a sticker message says about its sticker. */
+export function stickerMetadata(params: Record<string, unknown>): Record<string, string> {
+  const metadata: Record<string, string> = {
     STKID: requireDigits(params, "stickerId"),
     STKPKGID: requireDigits(params, "packageId"),
     STKVER: String(Math.max(1, Math.trunc(Number(params.version) || 1))),
     STKTXT: "[貼圖]",
   };
-  if (params.animated === true) contentMetadata.STKOPT = "A";
+  if (params.kind === "name") {
+    metadata.STKOPT = "T";
+    const nameText = String(params.nameText ?? "");
+    if (NAME_TEXT_ID.test(nameText)) metadata.STK_IMG_TXT = nameText;
+  } else if (params.kind === "message") {
+    metadata.STKOPT = "CT";
+    const text = typeof params.text === "string" ? params.text.replace(/\r\n?/g, "\n").trim() : "";
+    if (text.length > STICKER_TEXT_MAX) throw new Error(`貼圖上的文字最多 ${STICKER_TEXT_MAX} 個字`);
+    if (text) metadata.STK_MESSAGE = text;
+  } else if (params.animated === true) metadata.STKOPT = "A";
+  return metadata;
+}
+
+export async function sendSticker(params: Record<string, unknown>): Promise<MessageItem> {
+  const client = requireClient();
+  const me = myMid(client);
+  const chatId = requireString(params, "chatId");
+  const contentMetadata = stickerMetadata(params);
   const relatedMessageId = replyTarget(params);
   // Stickers are not end-to-end encrypted, in the official apps either.
   const sent = await client.base.talk.sendMessage({

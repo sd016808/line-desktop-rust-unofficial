@@ -3,12 +3,18 @@
 import { LINEStruct } from "@evex/linejs/thrift";
 import { log } from "./io.ts";
 import { requireClient } from "./session.ts";
+import { NAME_TEXT_ID } from "./talk.ts";
 import { field, listOf, requireDigits } from "./util.ts";
 
 export interface OwnedPackage {
   packageId: string;
   name: string;
   version: number;
+  /** Stickers with words of their own; see StickerInfo. */
+  kind?: "name" | "message";
+  /** The package's text and LINE's id for its picture ("name"), once set on the phone. */
+  plainText?: string;
+  nameText?: string;
 }
 
 export interface PackageDetail {
@@ -18,6 +24,8 @@ export interface PackageDetail {
   animated: boolean;
   sound: boolean;
   stickers: string[];
+  /** What message stickers say when nothing else is typed, by sticker id. */
+  defaultTexts: Record<string, string>;
 }
 
 // The public sticker shop CDN: package metadata and images need no login.
@@ -29,6 +37,18 @@ const details = new Map<string, PackageDetail>();
 export function clearStickerCaches(): void {
   owned = null;
   details.clear();
+}
+
+/** Whether a package's stickers carry words, and the text the owner gave the package. */
+export function packageText(product: unknown): Pick<OwnedPackage, "kind" | "plainText" | "nameText"> {
+  const summary = field(field(product, "productTypeSummary", 25), "stickerSummary", 1) as
+    | { stickerResourceType?: unknown; nameTextProperty?: { plainText?: unknown; encryptedText?: unknown } }
+    | undefined;
+  if (summary?.stickerResourceType === "PER_STICKER_TEXT") return { kind: "message" };
+  if (summary?.stickerResourceType !== "NAME_TEXT") return {};
+  const { plainText, encryptedText } = summary.nameTextProperty ?? {};
+  if (typeof encryptedText !== "string" || !NAME_TEXT_ID.test(encryptedText)) return { kind: "name" };
+  return { kind: "name", plainText: typeof plainText === "string" ? plainText : "", nameText: encryptedText };
 }
 
 /** The account's sticker packages, newest purchase first (the order LINE returns). */
@@ -65,6 +85,7 @@ export async function ownedPackages(params: Record<string, unknown>): Promise<Ow
         packageId,
         name: typeof name === "string" ? name : "",
         version: Number(field(product, "latestVersion", 21) ?? 1) || 1,
+        ...packageText(product),
       });
     }
     offset += products.length;
@@ -98,7 +119,7 @@ export async function packageDetail(params: Record<string, unknown>): Promise<Pa
   if (!response.ok) throw new Error(`無法取得貼圖包資料（HTTP ${response.status}）`);
   const meta = await response.json() as {
     title?: unknown;
-    stickers?: Array<{ id?: unknown }>;
+    stickers?: Array<{ id?: unknown; customPlus?: { defaultText?: unknown } }>;
     hasAnimation?: unknown;
     hasSound?: unknown;
   };
@@ -109,6 +130,11 @@ export async function packageDetail(params: Record<string, unknown>): Promise<Pa
     animated: meta.hasAnimation === true,
     sound: meta.hasSound === true,
     stickers: (meta.stickers ?? []).map((s) => String(s?.id ?? "")).filter((id) => /^\d+$/.test(id)),
+    defaultTexts: Object.fromEntries(
+      (meta.stickers ?? []).flatMap((s) =>
+        typeof s?.customPlus?.defaultText === "string" ? [[String(s.id), s.customPlus.defaultText]] : []
+      ),
+    ),
   };
   details.set(packageId, detail);
   return detail;
