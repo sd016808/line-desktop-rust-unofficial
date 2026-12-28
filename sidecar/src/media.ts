@@ -7,6 +7,7 @@ import { Buffer } from "node:buffer";
 import { mkdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { errorMessage, log } from "./io.ts";
+import { fetchSealed } from "./obs.ts";
 import { cacheDir } from "./paths.ts";
 import { requireClient } from "./session.ts";
 import { contentTypeName, formatSize, requireDigits } from "./util.ts";
@@ -39,7 +40,7 @@ export interface Upload {
 const MAX_UPLOAD = 200 * 1024 * 1024;
 
 // The app shows cached files through Tauri's asset protocol, scoped to this folder.
-const mediaDir = join(cacheDir, "media");
+export const mediaDir = join(cacheDir, "media");
 mkdirSync(mediaDir, { recursive: true });
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -126,6 +127,11 @@ export function rememberRaw(message: Message): void {
   }
 }
 
+export const rawMessage = (id: string): Message | undefined => raws.get(id);
+
+/** Whether a message's file is end-to-end encrypted. */
+export const isSealed = (raw?: Message): boolean => Array.isArray(raw?.chunks) && raw.chunks.length > 0;
+
 // ---------- cache ----------
 
 /** `${messageId}.${variant}` → path of a file already downloaded. */
@@ -140,6 +146,8 @@ function loadIndex(): void {
     for (const entry of Deno.readDirSync(mediaDir)) {
       const match = entry.isFile ? /^(\d+|album-\w+)\.(full|preview)\.[a-z0-9]+$/i.exec(entry.name) : null;
       if (match) index.set(`${match[1]}.${match[2]}`, join(mediaDir, entry.name));
+      // A video whose download was not finished when the app closed.
+      else if (/^\d+\.partial$/.test(entry.name)) Deno.removeSync(join(mediaDir, entry.name));
     }
   } catch (error) {
     log("無法讀取媒體快取：", errorMessage(error));
@@ -169,6 +177,19 @@ async function store(
   await Deno.writeFile(path, bytes);
   index.set(`${id}.${variant}`, path);
   return path;
+}
+
+/** The whole file of a message, if it has been downloaded. */
+export function cachedFull(id: string): Promise<{ path: string; size: number } | null> {
+  loadIndex();
+  return cachedFile(`${id}.full`);
+}
+
+/** Makes a finished download the cached file of its message. */
+export async function adoptFile(id: string, from: string): Promise<void> {
+  const path = join(mediaDir, `${id}.full.mp4`);
+  await Deno.rename(from, path);
+  index.set(`${id}.full`, path);
 }
 
 function nameFor(id: string, path: string): string {
@@ -208,8 +229,10 @@ export function getMedia(params: Record<string, unknown>): Promise<MediaFile> {
 async function download(id: string, wantPreview: boolean): Promise<MediaFile> {
   loadIndex();
   const raw = raws.get(id);
-  // There is no separate thumbnail we can fetch for E2EE media: the full file is the preview.
-  const e2ee = Array.isArray(raw?.chunks) && raw.chunks.length > 0;
+  const e2ee = isSealed(raw);
+  const video = raw !== undefined && MEDIA_KINDS[contentTypeName(raw.contentType)] === "video";
+  if (wantPreview && video) return await videoPreview(id, raw);
+  // For an encrypted picture the full file is the preview.
   const variant = wantPreview && !e2ee ? "preview" : "full";
   const hit = (await cachedFile(`${id}.${variant}`)) ??
     (variant === "preview" ? await cachedFile(`${id}.full`) : null);
@@ -245,6 +268,34 @@ async function download(id: string, wantPreview: boolean): Promise<MediaFile> {
   const ext = (kind === "file" ? undefined : sniffExt(bytes)) ??
     extFor(blob.type, knownNames.get(id) ?? "", kind);
   const path = await store(id, variant, bytes, ext);
+  return { path, size: bytes.length, name: nameFor(id, path), mime: mimeOf(path) };
+}
+
+/** The still picture LINE keeps with a video. The video itself is never downloaded for this. */
+async function videoPreview(id: string, raw: Message): Promise<MediaFile> {
+  const cached = await cachedFile(`${id}.preview`);
+  if (cached) return { ...cached, name: nameFor(id, cached.path), mime: mimeOf(cached.path) };
+  const client = requireClient();
+  const meta = (raw.contentMetadata ?? {}) as Record<string, string>;
+  let bytes: Uint8Array;
+  if (isSealed(raw)) {
+    const response = await fetchSealed(client, raw, "__ud-preview");
+    if (!response.ok) throw new Error(`沒有預覽圖（HTTP ${response.status}）`);
+    const { keyMaterial } = await client.base.e2ee.decryptE2EEDataMessage(raw);
+    const sealed = Buffer.from(await response.arrayBuffer());
+    bytes = new Uint8Array(await client.base.e2ee.decryptByKeyMaterial(sealed, keyMaterial));
+  } else if (meta.DOWNLOAD_URL) {
+    if (!meta.PREVIEW_URL) throw new Error("沒有預覽圖");
+    const response = await client.base.fetch(meta.PREVIEW_URL);
+    if (!response.ok) throw new Error(`沒有預覽圖（HTTP ${response.status}）`);
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } else {
+    const file = await client.base.obs.downloadMessageData({ messageId: id, isPreview: true, isSquare: false });
+    bytes = new Uint8Array(await file.arrayBuffer());
+  }
+  const ext = sniffExt(bytes);
+  if (!ext || !IMAGE_EXTS.has(ext) && ext !== ".webp") throw new Error("沒有預覽圖");
+  const path = await store(id, "preview", bytes, ext);
   return { path, size: bytes.length, name: nameFor(id, path), mime: mimeOf(path) };
 }
 

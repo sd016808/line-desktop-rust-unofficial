@@ -1,4 +1,5 @@
 mod sidecar;
+mod stream;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -171,6 +172,7 @@ pub fn run() {
             PermissionKind::Microphone => PermissionResponse::Allow,
             _ => PermissionResponse::Default,
         })
+        .register_asynchronous_uri_scheme_protocol(stream::SCHEME, stream::answer)
         .manage(Sidecar::default())
         .manage(CloseToTray(AtomicBool::new(true)))
         .setup(|app| {

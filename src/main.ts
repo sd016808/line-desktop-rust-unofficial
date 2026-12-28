@@ -29,6 +29,7 @@ import {
   loadMedia,
   openViewer,
   saveMessageFile,
+  streamUrl,
 } from "./media";
 import { callSettings, dropCall, inCall, initCalls, onCallSound, onCallState, onMissedCall, setRing, startCall } from "./call";
 import { chooseDevices } from "./call-devices";
@@ -899,7 +900,10 @@ const thumbObserver = new IntersectionObserver(
       if (!entry.isIntersecting) continue;
       thumbObserver.unobserve(entry.target);
       const message = waitingThumbs.get(entry.target);
-      if (message) void fillThumb(entry.target as HTMLElement, message);
+      if (!message) continue;
+      const box = entry.target as HTMLElement;
+      if (message.media?.kind === "video") void fillVideoThumb(box, message);
+      else void fillThumb(box, message);
     }
   },
   { root: ui.messages, rootMargin: "600px 0px" },
@@ -1330,6 +1334,39 @@ function imageBubble(message: MessageItem): HTMLElement {
   return box;
 }
 
+function showVideoThumb(box: HTMLElement, url: string) {
+  let still: HTMLElement;
+  if (/\.(jpe?g|png|gif|webp)$/i.test(url)) {
+    const img = el("img", "video-still");
+    img.alt = "影片預覽";
+    img.draggable = false;
+    img.src = url;
+    still = img;
+  } else {
+    // No picture came with the video: show a frame from its beginning.
+    const video = el("video", "video-still");
+    video.muted = true;
+    video.preload = "metadata";
+    video.src = `${url}#t=0.1`;
+    still = video;
+  }
+  still.addEventListener("error", () => still.remove());
+  box.querySelector(".video-still")?.remove();
+  box.prepend(still);
+}
+
+async function fillVideoThumb(box: HTMLElement, message: MessageItem) {
+  let url: string | undefined;
+  try {
+    await loadMedia(message.id, true);
+    url = knownUrl(message.id, true);
+  } catch (e) {
+    // Videos sent from some computers have no picture. 410: LINE has deleted the file.
+    if (/HTTP 404|沒有預覽圖$/.test(errText(e))) url = streamUrl(message.id);
+  }
+  if (url && box.isConnected) showVideoThumb(box, url);
+}
+
 function videoBubble(message: MessageItem): HTMLElement {
   const box = el("button", "media-video");
   box.type = "button";
@@ -1338,6 +1375,13 @@ function videoBubble(message: MessageItem): HTMLElement {
   box.append(icon("play", "play-icon"), el("span", "media-caption", label));
   if (!message.pending && !message.failed) {
     box.title = "點一下播放";
+    const url = knownUrl(message.id, true);
+    if (url) {
+      showVideoThumb(box, url);
+    } else {
+      waitingThumbs.set(box, message);
+      thumbObserver.observe(box);
+    }
     box.addEventListener("click", () => openViewer(message, toast));
   }
   return box;

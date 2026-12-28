@@ -15,6 +15,7 @@ import * as notes from "./notes.ts";
 import * as people from "./people.ts";
 import { dataDir } from "./paths.ts";
 import * as session from "./session.ts";
+import * as stream from "./stream.ts";
 import * as stickers from "./stickers.ts";
 import * as talk from "./talk.ts";
 
@@ -34,6 +35,7 @@ const methods: Record<string, (params: Params) => unknown> = {
     talk.clearCaches();
     stickers.clearStickerCaches();
     // Downloaded pictures and files are this account's: remove them with the login.
+    await stream.closeStreams();
     await media.clearMedia();
     return result;
   },
@@ -64,6 +66,7 @@ const methods: Record<string, (params: Params) => unknown> = {
   "albums.file": (params) => albums.getPhoto(session.requireClient(), params),
   "albums.save": (params) => albums.savePhoto(session.requireClient(), params),
   "media.get": (params) => media.getMedia(params),
+  "media.read": (params) => stream.readStream(params),
   "media.save": (params) => media.saveMedia(params),
   "stickers.owned": (params) => stickers.ownedPackages(params),
   "stickers.package": (params) => stickers.packageDetail(params),
@@ -101,8 +104,8 @@ async function handle(request: { id?: unknown; method?: unknown; params?: unknow
     send({ id, ok: false, error: `unknown method: ${method}` });
     return;
   }
-  // The UI asks this over and over.
-  if (method !== "call.group") log(`-> ${method}`);
+  // The UI asks these over and over.
+  if (method !== "call.group" && method !== "media.read") log(`-> ${method}`);
   try {
     const result = await fn(params);
     send({ id, ok: true, result: result ?? null });

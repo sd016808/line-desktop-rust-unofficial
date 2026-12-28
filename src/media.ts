@@ -11,6 +11,8 @@ export interface Picture {
   kind: "image" | "video";
   /** Gets it ready and returns its address. */
   load: () => Promise<string>;
+  /** A video that plays while it downloads; `load` is the way out if that fails. */
+  stream?: string;
   save?: () => Promise<void>;
 }
 
@@ -63,6 +65,9 @@ export function clearMediaState(): void {
   jobs.clear();
   urls.clear();
 }
+
+/** The address of a message's video, which plays while it downloads. */
+export const streamUrl = (messageId: string) => knownUrl(messageId, false) ?? convertFileSrc(messageId, "stream");
 
 /** Downloads a message's file and saves a copy where the user picks. */
 export async function saveMessageFile(message: MessageItem, toast: (text: string) => void): Promise<void> {
@@ -168,6 +173,24 @@ export function showPictures(pictures: Picture[], index: number): void {
   void show(pictures[index]);
 }
 
+function playStream(ui: ViewerUi, picture: Picture, url: string): void {
+  const video = document.createElement("video");
+  const wait = status("載入中…");
+  wait.classList.add("over-video");
+  const waiting = (on: boolean) => () => (wait.hidden = !on);
+  video.addEventListener("waiting", waiting(true));
+  for (const event of ["playing", "canplay", "pause"]) video.addEventListener(event, waiting(false));
+  video.addEventListener("error", () => {
+    if (viewing !== picture || !video.isConnected) return;
+    // Downloading it whole either works or tells what is wrong.
+    void show({ ...picture, stream: undefined });
+  });
+  video.controls = true;
+  video.autoplay = true;
+  video.src = url;
+  ui.body.replaceChildren(video, wait);
+}
+
 async function show(picture: Picture): Promise<void> {
   const ui = viewer;
   if (!ui) return;
@@ -180,6 +203,10 @@ async function show(picture: Picture): Promise<void> {
   ui.previous.hidden = ui.next.hidden = shown.length < 2;
   ui.previous.disabled = index === 0;
   ui.next.disabled = index === shown.length - 1;
+  if (picture.stream) {
+    ui.root.hidden = false;
+    return playStream(ui, picture, picture.stream);
+  }
   ui.body.replaceChildren(status(kind === "video" ? "影片下載中…" : "載入中…"));
   ui.root.hidden = false;
   try {
@@ -211,6 +238,7 @@ export function openViewer(message: MessageItem, toast: (text: string) => void):
     title: message.media?.name ?? (kind === "video" ? "影片" : "圖片"),
     kind,
     load: async () => convertFileSrc((await loadMedia(message.id, false)).path),
+    stream: kind === "video" ? streamUrl(message.id) : undefined,
     save: () => saveMessageFile(message, toast),
   }], 0);
 }

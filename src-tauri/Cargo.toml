@@ -1,6 +1,6 @@
 [package]
 name = "line-desktop"
-version = "0.1.0"
+version = "0.1.1"
 description = "Unofficial LINE desktop client (Tauri + linejs sidecar)"
 authors = ["Line Desktop Rust (unofficial) contributors"]
 license = "MIT"
@@ -29,6 +29,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+base64 = "0.22"
 tokio = { version = "1", features = ["sync", "time"] }
 
 [target.'cfg(windows)'.dependencies]
