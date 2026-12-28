@@ -1938,6 +1938,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tokio",
  "windows",
+ "windows-future",
 ]
 
 [[package]]

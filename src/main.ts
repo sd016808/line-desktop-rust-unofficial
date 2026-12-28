@@ -35,7 +35,7 @@ import { callSettings, dropCall, inCall, initCalls, onCallSound, onCallState, on
 import { chooseDevices } from "./call-devices";
 import { closeDialogs, pickFromList } from "./dialog";
 import { initAlbums, openAlbums } from "./albums";
-import { avatar, byId, el, errText, formatDuration, icon, ICONS } from "./dom";
+import { avatar, byId, el, errText, formatDuration, formatSize, icon, ICONS } from "./dom";
 import { type CardHost, flexCard, imageMap } from "./flex";
 import { checkForUpdate, initUpdates, setAutoUpdate, updateSettings } from "./update";
 import { pickChat } from "./forward";
@@ -65,6 +65,7 @@ import { ChatSearch } from "./search";
 import { stickerImage, stickerView } from "./sticker-text";
 import { StickerPicker } from "./stickers";
 import { initTray, setCloseToTray, traySettings } from "./tray";
+import { askQuality, cancelVideo, forgetVideo, type Shrink, shrinkVideo } from "./video";
 
 const PAGE_SIZE = 50;
 /** Messages from one sender within this gap share one avatar and name. */
@@ -307,12 +308,6 @@ function shortTime(ms: number): string {
   if (!ms) return "";
   const date = new Date(ms);
   return date.toDateString() === new Date().toDateString() ? timeFmt.format(date) : dateFmt.format(date);
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 // URLs in message text become links that open in the default browser.
@@ -1948,6 +1943,8 @@ interface Outgoing {
   path?: string;
   data?: string;
   localUrl?: string;
+  /** Make this video smaller first. */
+  shrink?: Shrink;
 }
 
 // The same rules the sidecar uses to pick how a file is sent.
@@ -1960,7 +1957,7 @@ const kindOfName = (name: string): MediaKind =>
   IMAGE_NAME.test(name) ? "image" : VIDEO_NAME.test(name) ? "video" : "file";
 const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
 
-type Upload = "waiting" | "starting" | { sent: number; total: number };
+type Upload = "waiting" | "starting" | { shrunk: number } | { sent: number; total: number };
 /** Files on their way, by the id of the message that stands for them. */
 const uploads = new Map<string, Upload>();
 
@@ -1968,30 +1965,51 @@ function setUpload(id: string, upload: Upload) {
   if (!uploads.has(id)) return; // over and done with
   uploads.set(id, upload);
   const old = ui.messages.querySelector(`.msg[data-id="${CSS.escape(id)}"] .upload`);
-  old?.replaceWith(uploadProgress(id));
+  // Drawn into the same elements: a click on 取消 must not land on one that was just replaced.
+  if (old) paintUpload(old, upload);
 }
 
 /** How far a file has got: a bar, and the same in words. */
 function uploadProgress(id: string): HTMLElement {
-  const upload = uploads.get(id);
   const box = el("div", "upload");
   const bar = el("div", "upload-bar");
-  const fill = el("div", "upload-fill");
-  bar.append(fill);
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", "傳送進度");
+  bar.append(el("div", "upload-fill"));
+  const cancel = el("button", "upload-cancel", "取消");
+  cancel.type = "button";
+  cancel.addEventListener("click", (e) => {
+    e.stopPropagation();
+    cancelVideo(id);
+  });
+  const line = el("div", "upload-line");
+  line.append(el("div", "upload-text"), cancel);
+  box.append(bar, line);
+  paintUpload(box, uploads.get(id));
+  return box;
+}
+
+function paintUpload(box: Element, upload: Upload | undefined) {
+  const bar = box.querySelector<HTMLElement>(".upload-bar")!;
+  const fill = box.querySelector<HTMLElement>(".upload-fill")!;
+  const shrinking = typeof upload === "object" && "shrunk" in upload;
+  let percent: number | undefined;
   let text = "傳送中…";
   if (upload === "waiting") text = "等前面的檔案傳完…";
   else if (upload === "starting") text = "準備中…";
-  else if (upload) {
-    const percent = Math.floor((upload.sent / upload.total) * 100);
-    fill.style.width = `${percent}%`;
+  else if (upload && "shrunk" in upload) {
+    percent = Math.min(100, Math.floor(upload.shrunk));
+    text = `壓縮影片中… ${percent}%`;
+  } else if (upload) {
+    percent = Math.floor((upload.sent / upload.total) * 100);
     // Everything is out, but LINE has yet to turn it into a message.
     text = percent < 100 ? `${percent}%．${formatSize(upload.sent)} / ${formatSize(upload.total)}` : "快好了，等 LINE 處理…";
-    bar.setAttribute("aria-valuenow", String(percent));
   }
-  bar.setAttribute("role", "progressbar");
-  bar.setAttribute("aria-label", "傳送進度");
-  box.append(bar, el("div", "upload-text", text));
-  return box;
+  fill.style.width = `${percent ?? 0}%`;
+  if (percent === undefined) bar.removeAttribute("aria-valuenow");
+  else bar.setAttribute("aria-valuenow", String(percent));
+  box.querySelector(".upload-text")!.textContent = text;
+  box.querySelector<HTMLElement>(".upload-cancel")!.hidden = !shrinking;
 }
 
 async function sendFiles(chatId: string, files: Outgoing[]) {
@@ -2011,31 +2029,63 @@ async function sendFiles(chatId: string, files: Outgoing[]) {
   }
   // One at a time, so they arrive in the order they were chosen.
   for (const [i, file] of files.entries()) {
-    setUpload(locals[i].id, "starting");
+    const { id } = locals[i];
+    let { path } = file;
+    if (path && file.shrink) {
+      setUpload(id, { shrunk: 0 });
+      try {
+        path = (await shrinkVideo(id, path, file.shrink, (percent) => setUpload(id, { shrunk: percent }))).path;
+      } catch (e) {
+        uploads.delete(id);
+        if (errText(e) === "cancelled") {
+          removeLocal(locals[i]);
+          renderMessages();
+          continue;
+        }
+        settleLocal(locals[i], null, e);
+        toast(`「${file.name}」沒有傳送：${errText(e)}${file.shrink.originalFits ? "。可以再傳一次，選「原本的畫質」" : ""}`);
+        continue;
+      }
+    }
+    setUpload(id, "starting");
     try {
       const sent = await request<MessageItem>("messages.sendFile", {
         chatId,
-        path: file.path,
+        path,
         data: file.data,
         name: file.name,
-        uploadId: locals[i].id,
+        uploadId: id,
       });
-      uploads.delete(locals[i].id);
+      uploads.delete(id);
       settleLocal(locals[i], sent);
     } catch (e) {
-      uploads.delete(locals[i].id);
+      uploads.delete(id);
       settleLocal(locals[i], null, e);
       toast(`「${file.name}」傳送失敗：${errText(e)}`);
+    } finally {
+      if (file.shrink) forgetVideo(id);
     }
   }
+}
+
+/** Sends files from this computer, after asking about large videos and, for dropped files, at all. */
+async function sendPaths(chatId: string, paths: string[], confirmFirst: boolean) {
+  if (!paths.length) return;
+  const videos = paths.filter((path) => VIDEO_NAME.test(path));
+  const chatName = state.chats.find((c) => c.id === chatId)?.name ?? "這個聊天";
+  const plans = videos.length ? await askQuality(videos, chatName) : undefined;
+  if (plans === null) return;
+  // The question about the quality names the chat too, so for videos alone one question is enough.
+  const askedAll = plans && paths.length === videos.length;
+  if (confirmFirst && !askedAll && !(await confirmSend(chatId, paths.length, "檔案"))) return;
+  await sendFiles(chatId, paths.map((path) => ({ path, name: baseName(path), shrink: plans?.get(path) })));
 }
 
 async function pickFiles() {
   const chatId = state.activeChatId;
   if (!chatId) return;
   const picked = await open({ multiple: true, directory: false, title: "選擇要傳送的圖片或檔案" });
-  const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-  await sendFiles(chatId, paths.map((path) => ({ path, name: baseName(path) })));
+  await sendPaths(chatId, Array.isArray(picked) ? picked : picked ? [picked] : [], false);
 }
 
 function confirmSend(chatId: string, count: number, what: string): Promise<boolean> {
@@ -2051,8 +2101,7 @@ function confirmSend(chatId: string, count: number, what: string): Promise<boole
 async function dropFiles(paths: string[]) {
   const chatId = state.activeChatId;
   if (!chatId || !paths.length) return;
-  if (!(await confirmSend(chatId, paths.length, "檔案"))) return;
-  await sendFiles(chatId, paths.map((path) => ({ path, name: baseName(path) })));
+  await sendPaths(chatId, paths, true);
 }
 
 function toBase64(blob: Blob): Promise<string> {
@@ -2082,10 +2131,14 @@ async function pasteImages(files: File[]) {
   await sendFiles(chatId, outgoing);
 }
 
-function onFailedClick(message: MessageItem) {
+function removeLocal(message: MessageItem) {
   const list = state.messages.get(message.chatId);
   if (list) state.messages.set(message.chatId, list.filter((m) => m !== message));
   if (message.localUrl) URL.revokeObjectURL(message.localUrl);
+}
+
+function onFailedClick(message: MessageItem) {
+  removeLocal(message);
   if (message.contentType === "NONE") {
     ui.input.value = message.text;
     const original = message.replyTo ? findMessage(message.chatId, message.replyTo) : undefined;

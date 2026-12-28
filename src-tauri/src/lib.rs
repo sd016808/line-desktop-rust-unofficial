@@ -1,6 +1,7 @@
 mod sidecar;
 mod stream;
 mod update;
+mod video;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -179,8 +180,10 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol(stream::SCHEME, stream::answer)
         .manage(Sidecar::default())
         .manage(update::Ready::default())
+        .manage(video::Running::default())
         .manage(CloseToTray(AtomicBool::new(true)))
         .setup(|app| {
+            video::clean_up(app.handle());
             if let Err(err) = build_tray(app) {
                 eprintln!("[tray] failed to create the tray icon: {err}");
             }
@@ -214,7 +217,11 @@ pub fn run() {
             set_close_to_tray,
             set_tray_unread,
             update::update_fetch,
-            update::update_install
+            update::update_install,
+            video::video_info,
+            video::video_shrink,
+            video::video_cancel,
+            video::video_forget
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
