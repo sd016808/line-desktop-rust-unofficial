@@ -12,7 +12,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use sidecar::Sidecar;
 
 const TRAY_ID: &str = "main";
-const APP_TITLE: &str = "Line Desktop（非官方）";
+const APP_TITLE: &str = "Line Desktop Rust（非官方）";
 
 /// Whether closing the window keeps the app running in the notification area, like LINE's own
 /// desktop app, so new messages still raise notifications. The UI sets it from its settings.
@@ -91,7 +91,7 @@ mod quietly {
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "開啟 Line Desktop", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "開啟 Line Desktop Rust", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "結束", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &quit])?;
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)

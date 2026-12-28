@@ -2,7 +2,7 @@
 
 這個專案自己的程式碼用 [MIT](LICENSE) 授權。它使用下列套件，各自依原本的授權條款；套件的程式碼沒有放在這個儲存庫裡，建置時才下載。
 
-這份清單是依 2026-12-28 的版本整理的摘要。確切版本以 `package-lock.json`、`src-tauri/Cargo.lock` 和 `sidecar/deno.lock` 為準。**散布安裝檔或執行檔時，還要附上包進去的每個套件的完整授權條文**，這份摘要不夠。
+這份清單是依 2026-12-28 的版本整理的摘要。確切版本以 `package-lock.json`、`src-tauri/Cargo.lock` 和 `sidecar/deno.lock` 為準。**完整的授權條文**由 `scripts/licenses.mjs` 收集，跟著安裝檔一起安裝（安裝資料夾裡的 `THIRD_PARTY_LICENSES.txt`）；Deno 執行環境的部分在 [licenses/deno-runtime.txt](licenses/deno-runtime.txt)。
 
 ## 連線程式（sidecar）
 

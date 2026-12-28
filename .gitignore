@@ -26,6 +26,14 @@ dist-ssr
 # Compiled sidecar (~100 MB), rebuilt by `npm run sidecar:build`
 src-tauri/binaries/
 
+# Made by scripts/licenses.mjs for the installer
+src-tauri/legal/
+
+# `tauri icon` makes these too; the Windows app does not use them
+src-tauri/icons/android/
+src-tauri/icons/ios/
+src-tauri/icons/64x64.png
+
 # Never commit: login tokens, keys, local settings
 session.json
 device-id.txt

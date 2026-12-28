@@ -1,18 +1,18 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Line Desktop",
+  "productName": "Line Desktop Rust Unofficial",
   "version": "0.1.0",
   "identifier": "dev.local.linedesktop",
   "build": {
-    "beforeDevCommand": "npm run sidecar:build && npm run dev",
+    "beforeDevCommand": "npm run sidecar:build && npm run licenses && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run sidecar:build && npm run build",
+    "beforeBuildCommand": "npm run sidecar:build && npm run licenses && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
-        "title": "Line Desktop（非官方）",
+        "title": "Line Desktop Rust（非官方）",
         "width": 1100,
         "height": 720,
         "minWidth": 720,
@@ -33,6 +33,20 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "Line Desktop Rust (unofficial) contributors",
+    "shortDescription": "Unofficial LINE client, not affiliated with LINE",
+    "license": "MIT",
+    "licenseFile": "legal/DISCLAIMER.txt",
+    "resources": {
+      "legal/LICENSE.txt": "LICENSE.txt",
+      "legal/DISCLAIMER.txt": "DISCLAIMER.txt",
+      "legal/THIRD_PARTY_LICENSES.txt": "THIRD_PARTY_LICENSES.txt"
+    },
+    "windows": {
+      "nsis": {
+        "languages": ["TradChinese", "English"]
+      }
+    },
     "externalBin": [
       "binaries/line-sidecar"
     ],

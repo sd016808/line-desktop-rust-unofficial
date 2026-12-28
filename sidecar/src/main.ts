@@ -1,4 +1,4 @@
-// Line Desktop sidecar: the bridge between the Tauri app and LINE (through linejs).
+// Line Desktop Rust (unofficial) sidecar: the bridge between the Tauri app and LINE (through linejs).
 //
 // Protocol: one JSON object per line.
 //   stdin   {"id": 1, "method": "chats.list", "params": {...}}

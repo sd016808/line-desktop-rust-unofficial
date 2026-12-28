@@ -2047,7 +2047,7 @@ function onHiddenToTray() {
   if (localStorage.getItem("trayHintShown")) return;
   localStorage.setItem("trayHintShown", "1");
   void notifyAboutApp(
-    "Line Desktop 還在執行",
+    "Line Desktop Rust 還在執行",
     "視窗縮到右下角的系統匣了，新訊息一樣會通知。要完全結束，請在系統匣圖示上按右鍵選「結束」。",
   );
 }

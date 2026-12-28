@@ -1,4 +1,4 @@
-# Line Desktop（非官方）
+# Line Desktop Rust（非官方 / Unofficial）
 
 自己做的 LINE 電腦版客戶端。介面用 Tauri 2（Rust + WebView2），連線用 Deno 執行 [linejs](https://github.com/evex-dev/linejs)。
 
@@ -12,6 +12,12 @@
 > 使用前請看完整的[免責聲明](DISCLAIMER.md)。
 >
 > *This is an unofficial client, not affiliated with LINE or LY Corporation. Your account may be suspended or deleted. Use at your own risk. See the [disclaimer](DISCLAIMER.md).*
+
+## 下載
+
+到 [Releases](https://github.com/sd016808/line-desktop-rust-unofficial/releases) 下載 `*-setup.exe`，適用 64 位元的 Windows 10 / 11。安裝前要先接受免責聲明。
+
+安裝檔沒有數位簽章，Windows 可能會顯示「Windows 已保護您的電腦」。下載頁有 SHA-256，可以用 `Get-FileHash` 核對檔案。
 
 ## 目前功能
 
@@ -76,6 +82,7 @@
 npm install
 npm run tauri dev      # 開發模式
 npm run tauri build    # 產生安裝檔，放在 src-tauri/target/release/bundle/
+npm run release        # 產生要給別人的安裝檔：去掉執行檔裡的使用者名稱路徑，並檢查一次
 ```
 
 平常使用請安裝 `src-tauri/target/release/bundle/nsis/` 裡的安裝檔（`*-setup.exe`），之後從開始功能表打開。`src-tauri/target/debug/line-desktop.exe` 是開發版，畫面是從 `npm run tauri dev` 啟動的開發伺服器載入的；沒有在跑 `npm run tauri dev` 的時候直接打開它，會顯示「找不到網頁」。
@@ -83,6 +90,8 @@ npm run tauri build    # 產生安裝檔，放在 src-tauri/target/release/bundl
 同一時間只能開一個 App（安裝版和開發版也算在一起），再打開一次只會把已經開著的視窗（包括縮在系統匣的）叫到前面，避免同一個登入同時有兩條連線。要執行 `npm run tauri dev` 的話，先在系統匣圖示上按右鍵「結束」安裝版。
 
 每次啟動前會先把 `sidecar/` 編譯成 `src-tauri/binaries/line-sidecar-<target>.exe`。這個檔案約 100 MB，因為裡面包了整個 Deno 執行環境。原始碼沒有變動時會略過編譯；要強制重編，執行 `npm run sidecar:build -- --force`。
+
+Deno 升級後，執行 `python -I scripts/deno-licenses.py <版本>` 更新包進執行檔的授權條文。
 
 ## 測試
 

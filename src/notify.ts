@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow, UserAttentionType } from "@tauri-apps/api/window";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 
-const BASE_TITLE = "Line Desktop（非官方）";
+const BASE_TITLE = "Line Desktop Rust（非官方）";
 
 export const notifySettings = {
   /** Show a Windows notification for new messages. */
@@ -55,7 +55,7 @@ export async function notifyAboutApp(title: string, body: string): Promise<void>
 let shownTitle = "";
 
 /**
- * Puts the number of unread messages in front of the window title, like "(3) Line Desktop", and
+ * Puts the number of unread messages in front of the window title, like "(3) Line Desktop Rust", and
  * in the tray icon's tooltip.
  */
 export function showUnread(total: number): void {
