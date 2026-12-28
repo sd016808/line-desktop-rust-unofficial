@@ -37,6 +37,7 @@ import { closeDialogs, pickFromList } from "./dialog";
 import { initAlbums, openAlbums } from "./albums";
 import { avatar, byId, el, errText, formatDuration, icon, ICONS } from "./dom";
 import { type CardHost, flexCard, imageMap } from "./flex";
+import { checkForUpdate, initUpdates, setAutoUpdate, updateSettings } from "./update";
 import { pickChat } from "./forward";
 import { initGroupCall, refreshGroupCall, runningCall, watchGroupCall } from "./group-call";
 import {
@@ -1333,7 +1334,8 @@ function imageBubble(message: MessageItem): HTMLElement {
   box.type = "button";
   if (message.pending || message.failed) {
     if (message.localUrl) showThumb(box, message.localUrl);
-    else box.append(el("span", "media-status", message.pending ? "傳送中…" : "沒有送出"));
+    else if (message.failed) box.append(el("span", "media-status", "沒有送出"));
+    if (message.pending) box.append(uploadProgress(message.id));
     return box;
   }
   const url = knownUrl(message.id, true);
@@ -1390,8 +1392,9 @@ function videoBubble(message: MessageItem): HTMLElement {
   const box = el("button", "media-video");
   box.type = "button";
   const duration = message.media?.durationMs ? formatDuration(message.media.durationMs) : "影片";
-  const label = message.pending ? "傳送中…" : message.failed ? "沒有送出" : duration;
-  box.append(icon("play", "play-icon"), el("span", "media-caption", label));
+  box.append(icon("play", "play-icon"));
+  if (message.pending) box.append(uploadProgress(message.id));
+  else box.append(el("span", "media-caption", message.failed ? "沒有送出" : duration));
   if (!message.pending && !message.failed) {
     box.title = "點一下播放";
     const url = knownUrl(message.id, true);
@@ -1434,14 +1437,15 @@ function fileBubble(message: MessageItem): HTMLElement {
   const card = el("button", "bubble file-card");
   card.type = "button";
   const info = el("div", "file-info");
-  const detail = message.pending
-    ? "傳送中…"
-    : message.failed
+  const detail = message.failed
     ? "沒有送出"
     : message.media?.size
     ? formatSize(message.media.size)
     : "點一下下載";
-  info.append(el("div", "file-name", message.media?.name ?? "檔案"), el("div", "file-size", detail));
+  info.append(
+    el("div", "file-name", message.media?.name ?? "檔案"),
+    message.pending ? uploadProgress(message.id) : el("div", "file-size", detail),
+  );
   card.append(icon("file", "file-icon"), info);
   if (!message.pending && !message.failed) {
     card.title = "點一下另存新檔";
@@ -1960,6 +1964,40 @@ const kindOfName = (name: string): MediaKind =>
   IMAGE_NAME.test(name) ? "image" : VIDEO_NAME.test(name) ? "video" : "file";
 const baseName = (path: string) => path.split(/[\\/]/).pop() || path;
 
+type Upload = "waiting" | "starting" | { sent: number; total: number };
+/** Files on their way, by the id of the message that stands for them. */
+const uploads = new Map<string, Upload>();
+
+function setUpload(id: string, upload: Upload) {
+  if (!uploads.has(id)) return; // over and done with
+  uploads.set(id, upload);
+  const old = ui.messages.querySelector(`.msg[data-id="${CSS.escape(id)}"] .upload`);
+  old?.replaceWith(uploadProgress(id));
+}
+
+/** How far a file has got: a bar, and the same in words. */
+function uploadProgress(id: string): HTMLElement {
+  const upload = uploads.get(id);
+  const box = el("div", "upload");
+  const bar = el("div", "upload-bar");
+  const fill = el("div", "upload-fill");
+  bar.append(fill);
+  let text = "傳送中…";
+  if (upload === "waiting") text = "等前面的檔案傳完…";
+  else if (upload === "starting") text = "準備中…";
+  else if (upload) {
+    const percent = Math.floor((upload.sent / upload.total) * 100);
+    fill.style.width = `${percent}%`;
+    // Everything is out, but LINE has yet to turn it into a message.
+    text = percent < 100 ? `${percent}%．${formatSize(upload.sent)} / ${formatSize(upload.total)}` : "快好了，等 LINE 處理…";
+    bar.setAttribute("aria-valuenow", String(percent));
+  }
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", "傳送進度");
+  box.append(bar, el("div", "upload-text", text));
+  return box;
+}
+
 async function sendFiles(chatId: string, files: Outgoing[]) {
   if (!state.profile || !files.length) return;
   const locals = files.map((file) => {
@@ -1971,17 +2009,25 @@ async function sendFiles(chatId: string, files: Outgoing[]) {
       localUrl: file.localUrl,
     });
   });
+  for (const { id } of locals) {
+    uploads.set(id, "waiting");
+    setUpload(id, "waiting"); // they are on screen already
+  }
   // One at a time, so they arrive in the order they were chosen.
   for (const [i, file] of files.entries()) {
+    setUpload(locals[i].id, "starting");
     try {
       const sent = await request<MessageItem>("messages.sendFile", {
         chatId,
         path: file.path,
         data: file.data,
         name: file.name,
+        uploadId: locals[i].id,
       });
+      uploads.delete(locals[i].id);
       settleLocal(locals[i], sent);
     } catch (e) {
+      uploads.delete(locals[i].id);
       settleLocal(locals[i], null, e);
       toast(`「${file.name}」傳送失敗：${errText(e)}`);
     }
@@ -2098,6 +2144,14 @@ function openSettingsMenu() {
       },
     },
     { label: "　 通話的麥克風與喇叭…", action: () => chooseDevices() },
+    {
+      label: `${check(updateSettings.auto)}自動下載新版本`,
+      action: () => {
+        setAutoUpdate(!updateSettings.auto);
+        toast(updateSettings.auto ? "有新版本會自動下載，裝好前會先問你" : "不會再自動檢查更新");
+      },
+    },
+    { label: "　 檢查更新", action: () => void checkForUpdate() },
   ]);
 }
 
@@ -2183,6 +2237,9 @@ function handleEvent(event: LineEvent) {
       break;
     case "message":
       if (state.profile) onIncomingMessage(event.data);
+      break;
+    case "upload":
+      setUpload(event.data.uploadId, { sent: event.data.sent, total: event.data.total });
       break;
     case "read":
       onRead(event.data.chatId, event.data.reader, event.data.messageId);
@@ -2283,6 +2340,22 @@ function bindUi() {
     drawText: appendMessageText,
     toast,
   });
+  initUpdates(
+    {
+      bar: byId("update-bar"),
+      text: byId("update-text"),
+      install: byId<HTMLButtonElement>("update-install"),
+      later: byId<HTMLButtonElement>("update-later"),
+    },
+    {
+      toast,
+      busy: () => {
+        if (inCall()) return "正在通話，掛斷後再更新。";
+        for (const list of state.messages.values()) if (list.some((m) => m.pending)) return "還有訊息或檔案正在傳送，傳完再更新。";
+        return null;
+      },
+    },
+  );
   initNotes({ me: () => state.profile?.mid, openProfile, drawText: appendMessageText, toast });
   initAlbums({ memberName, toast });
   ui.meAvatar.addEventListener("click", () => {

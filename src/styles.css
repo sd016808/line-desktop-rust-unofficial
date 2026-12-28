@@ -599,6 +599,21 @@ button.link {
   border-bottom: 1px solid #f3d19e;
 }
 
+/* Stays until answered, so it sits over the chat list instead of a chat's title. */
+.update-bar {
+  inset: auto auto 12px 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 276px;
+  padding: 10px 12px;
+  border: 1px solid #f3d19e;
+  border-radius: 10px;
+}
+
+.update-bar span {
+  flex-basis: 100%;
+}
+
 .toast {
   position: fixed;
   bottom: 20px;
@@ -2173,6 +2188,50 @@ button.small-btn:disabled {
   flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+
+/* ---------- files on their way ---------- */
+
+.upload {
+  width: 100%;
+  min-width: 170px;
+  margin-top: 4px;
+  font-size: 11px;
+  text-align: left;
+}
+
+.upload-bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.upload-fill {
+  width: 0;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.upload-text {
+  margin-top: 3px;
+  opacity: 0.85;
+}
+
+/* On the bubble's own green the bar needs another colour. */
+.file-card .upload-fill {
+  background: currentColor;
+}
+
+.media-thumb .upload,
+.media-video .upload {
+  position: absolute;
+  inset: auto 0 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
 }
 
 /* ---------- LINE's cards (flex.ts) ---------- */

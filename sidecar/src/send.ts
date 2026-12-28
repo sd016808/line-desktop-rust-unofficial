@@ -4,6 +4,7 @@
 import type { Client } from "@evex/linejs";
 import type { Message } from "@evex-dev/linejs-types";
 import { errorMessage, log } from "./io.ts";
+import { uploading } from "./obs.ts";
 import { type Upload, videoDurationMs } from "./media.ts";
 import { contentTypeName } from "./util.ts";
 
@@ -121,20 +122,34 @@ export async function sendUpload(
   chatId: string,
   upload: Upload,
   waits: readonly number[] = LOOKUP_WAITS,
+  progress: (sent: number, total: number) => void = () => {},
 ): Promise<Message> {
+  /** Runs one way of sending; `copies` is how many times the file goes out in it. */
+  const counted = <T>(copies: number, job: () => Promise<T>) => {
+    let sent = 0;
+    const size = upload.bytes.length;
+    return uploading.run((bytes) => {
+      sent += bytes;
+      // Encryption adds a few bytes.
+      progress(Math.min(size, Math.floor(sent / copies)), size);
+    }, job);
+  };
   const blob = new Blob([upload.bytes as Uint8Array<ArrayBuffer>], { type: upload.mime });
-  const plain = () => uploadPlain(client, me, chatId, upload, blob, waits);
+  const plain = () => counted(1, () => uploadPlain(client, me, chatId, upload, blob, waits));
   const sealed = async () => {
     // Fetches the keys first: a chat that cannot use Letter Sealing shows up here, before a large
     // file has been uploaded for nothing.
     await client.base.e2ee.encryptE2EEMessage(chatId, "?");
-    return await client.base.obs.uploadMediaByE2EE({
-      data: blob,
-      oType: upload.type,
-      to: chatId,
-      filename: upload.name,
-      durationMs: videoDurationMs(upload),
-    });
+    // An encrypted picture goes out twice: linejs uses it as its own preview.
+    const copies = upload.type === "image" || upload.type === "gif" ? 2 : 1;
+    return await counted(copies, () =>
+      client.base.obs.uploadMediaByE2EE({
+        data: blob,
+        oType: upload.type,
+        to: chatId,
+        filename: upload.name,
+        durationMs: videoDurationMs(upload),
+      }));
   };
   try {
     // linejs has no encrypted upload for the older multi-person rooms ("r…").

@@ -296,6 +296,8 @@ export type LineEvent =
   | { event: "login.failed"; data: { message: string; resumable?: boolean } }
   | { event: "session.expired"; data: { message: string } }
   | { event: "message"; data: MessageItem }
+  /** How much of a file has gone out; `uploadId` is the one `messages.sendFile` was given. */
+  | { event: "upload"; data: { uploadId: string; sent: number; total: number } }
   /** `reader` has read `chatId` up to and including `messageId`. */
   | { event: "read"; data: { chatId: string; reader: string; messageId: string } }
   /** This account has read `chatId` up to `messageId`, here or on another device such as the phone. */

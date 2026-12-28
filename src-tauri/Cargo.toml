@@ -1,6 +1,6 @@
 [package]
 name = "line-desktop"
-version = "0.1.2"
+version = "0.1.3"
 description = "Unofficial LINE desktop client (Tauri + linejs sidecar)"
 authors = ["Line Desktop Rust (unofficial) contributors"]
 license = "MIT"
@@ -31,6 +31,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 tokio = { version = "1", features = ["sync", "time"] }
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }

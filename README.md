@@ -32,7 +32,8 @@
 - 讀取訊息，含 Letter Sealing 解密；可以往前載入更早的訊息；同一個人連續傳的訊息會合併顯示大頭貼和名字
 - 傳送文字訊息，用 Letter Sealing 加密；傳送失敗的文字會放回輸入框
 - 貼圖：按輸入框左邊的笑臉，列出你擁有的貼圖組（含免費下載的）和最近用過的貼圖。點一下預覽，再點一下傳送；動態貼圖在滑鼠移上去時會播放
-- 傳送圖片、影片和檔案（單檔 200 MB 以內）：按迴紋針選檔、把檔案拖進聊天視窗，或直接貼上剪貼簿裡的圖片。聊天能加密就用 Letter Sealing 加密傳送，不能加密時（部分官方帳號、有人關掉 Letter Sealing 的群組、舊式多人聊天室）改用一般方式傳送。LINE 拒絕檔案時會寫出原因。社群（OpenChat）不能傳檔案
+- **自動更新**：每 6 小時到這個專案的 GitHub Release 看有沒有新版本，有的話在背景下載，按「重新啟動並更新」才會安裝。只接受用本專案金鑰簽章的檔案。可以在設定選單關掉，也可以按「檢查更新」手動檢查
+- 傳送圖片、影片和檔案（單檔 200 MB 以內）：按迴紋針選檔、把檔案拖進聊天視窗，或直接貼上剪貼簿裡的圖片。聊天能加密就用 Letter Sealing 加密傳送，不能加密時（部分官方帳號、有人關掉 Letter Sealing 的群組、舊式多人聊天室）改用一般方式傳送。傳送時會顯示進度。LINE 拒絕檔案時會寫出原因。社群（OpenChat）不能傳檔案
 - 卡片訊息（訂位邀請、官方帳號的卡片和圖文訊息）會照原本的版面顯示，按鈕和連結用瀏覽器開啟；只能在手機 LINE 裡用的按鈕會說明。卡片裡的圖片直接從寄件者指定的網站載入
 - 收到的圖片和影片會顯示縮圖，點一下放大播放（影片邊下載邊播，可以直接跳到後面），可以另存新檔；放大後的圖片如果被縮小了，再點一下可以看原始大小；語音訊息可以直接播放；檔案按一下就能另存
 - 已讀：自己傳的訊息旁邊會顯示「已讀」（一對一聊天）或「已讀 N」（群組），對方讀了會即時更新。群組裡點「已讀 N」可以看是誰讀了
@@ -85,6 +86,8 @@ npm run tauri dev      # 開發模式
 npm run tauri build    # 產生安裝檔，放在 src-tauri/target/release/bundle/
 npm run release        # 產生要給別人的安裝檔：去掉執行檔裡的使用者名稱路徑，並檢查一次
 ```
+
+`npm run release` 需要更新用的簽章金鑰 `~/.tauri/line-desktop-updater.key`（用 `npx tauri signer generate` 產生，公鑰寫在 `src-tauri/tauri.conf.json`；自己改版的話，公鑰和更新網址都要換成自己的）。要放上 GitHub Release 的三個檔案（安裝檔、`SHA256SUMS.txt`、`latest.json`）會放在 `src-tauri/target/publish/<版本>/`，缺了 `latest.json`，已安裝的 App 就找不到新版本。
 
 平常使用請安裝 `src-tauri/target/release/bundle/nsis/` 裡的安裝檔（`*-setup.exe`），之後從開始功能表打開。`src-tauri/target/debug/line-desktop.exe` 是開發版，畫面是從 `npm run tauri dev` 啟動的開發伺服器載入的；沒有在跑 `npm run tauri dev` 的時候直接打開它，會顯示「找不到網頁」。
 

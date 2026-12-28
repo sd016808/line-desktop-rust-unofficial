@@ -782,7 +782,14 @@ export async function sendFile(params: Record<string, unknown>): Promise<Message
   const chatId = requireString(params, "chatId");
   if (!/^[ucr]/.test(chatId)) throw new Error("這種聊天不能傳送檔案");
   const upload = await readUpload(params);
-  const sent = await sendUpload(client, me, chatId, upload);
+  const uploadId = typeof params.uploadId === "string" ? params.uploadId : "";
+  let told = 0;
+  const sent = await sendUpload(client, me, chatId, upload, undefined, (done, total) => {
+    // A few times a second is enough, but the end must not be missed.
+    if (!uploadId || (done < total && Date.now() - told < 200)) return;
+    told = Date.now();
+    emit("upload", { uploadId, sent: done, total });
+  });
   const echo = echoOf(sent, me, chatId, {
     text: "",
     contentType: CONTENT_TYPE_OF_UPLOAD[upload.type],

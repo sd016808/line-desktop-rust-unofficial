@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Line Desktop Rust Unofficial",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "identifier": "dev.local.linedesktop",
   "build": {
     "beforeDevCommand": "npm run sidecar:build && npm run licenses && npm run dev",
@@ -44,6 +44,7 @@
     },
     "windows": {
       "nsis": {
+        "installerHooks": "installer-hooks.nsh",
         "languages": ["TradChinese", "English"]
       }
     },
@@ -57,5 +58,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJGNkZDODFDQ0IwRjhEQTkKUldTcGpRL0xITWh2djF5ZnQ0MWlxTkhtQkp2dGpPNEhPNmZndU14V2o4U1FVVnRlTGZPNGc0UmgK",
+      "endpoints": [
+        "https://github.com/sd016808/line-desktop-rust-unofficial/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

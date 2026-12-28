@@ -1,5 +1,6 @@
 mod sidecar;
 mod stream;
+mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -130,8 +131,10 @@ async fn line_request(
     params: Option<Value>,
 ) -> Result<Value, String> {
     let timeout = match method.as_str() {
-        // Uploading or downloading a large video can take minutes.
-        "messages.sendFile" | "media.get" | "media.save" | "albums.file" | "albums.save"
+        // 200 MB over a slow line. Giving up here would call a file unsent that still arrives.
+        "messages.sendFile" => Duration::from_secs(3600),
+        // Downloading a large video can take minutes.
+        "media.get" | "media.save" | "albums.file" | "albums.save"
         | "notes.create" => Duration::from_secs(900),
         "chats.list" | "messages.list" | "stickers.owned" => Duration::from_secs(90),
         _ => Duration::from_secs(45),
@@ -166,6 +169,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         // Calls need the microphone. The window only ever shows this app's own pages, so there is
         // no need for the browser's question; Windows' own privacy setting still applies.
         .on_permission_request(|_webview, kind| match kind {
@@ -174,6 +178,7 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol(stream::SCHEME, stream::answer)
         .manage(Sidecar::default())
+        .manage(update::Ready::default())
         .manage(CloseToTray(AtomicBool::new(true)))
         .setup(|app| {
             if let Err(err) = build_tray(app) {
@@ -207,7 +212,9 @@ pub fn run() {
             line_restart,
             raise_window,
             set_close_to_tray,
-            set_tray_unread
+            set_tray_unread,
+            update::update_fetch,
+            update::update_install
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
