@@ -108,6 +108,10 @@ export interface MessageItem {
   /** A shared contact (CONTACT messages). */
   contact?: { mid?: string; name?: string };
   call?: CallInfo;
+  /** A card (FLEX message): its layout, as LINE's JSON. */
+  flex?: string;
+  /** A picture with places to click (RICH message): the picture's address and LINE's JSON. */
+  rich?: { url: string; markup: string };
   decryptFailed?: boolean;
   /** Its sender took it back (收回). */
   unsent?: boolean;
@@ -424,6 +428,10 @@ export function toItem(message: Message, me: string, failed: boolean, chatId?: s
       ? { mid: meta.mid || undefined, name: meta.displayName || undefined }
       : undefined,
     call,
+    flex: !failed && contentType === "FLEX" ? meta.FLEX_JSON || undefined : undefined,
+    rich: !failed && contentType === "RICH" && meta.DOWNLOAD_URL && meta.MARKUP_JSON
+      ? { url: meta.DOWNLOAD_URL, markup: meta.MARKUP_JSON }
+      : undefined,
     decryptFailed: failed || undefined,
     createdTime,
     deliveredTime: Number(message.deliveredTime ?? 0) || createdTime,

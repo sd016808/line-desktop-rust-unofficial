@@ -1,6 +1,6 @@
 [package]
 name = "line-desktop"
-version = "0.1.1"
+version = "0.1.2"
 description = "Unofficial LINE desktop client (Tauri + linejs sidecar)"
 authors = ["Line Desktop Rust (unofficial) contributors"]
 license = "MIT"

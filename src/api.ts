@@ -189,6 +189,10 @@ export interface MessageItem {
   /** A shared contact (CONTACT messages). */
   contact?: { mid?: string; name?: string };
   call?: CallInfo;
+  /** A card (FLEX message): its layout, as LINE's JSON. */
+  flex?: string;
+  /** A picture with places to click (RICH message): the picture's address and LINE's JSON. */
+  rich?: { url: string; markup: string };
   decryptFailed?: boolean;
   edited?: boolean;
   createdTime: number;

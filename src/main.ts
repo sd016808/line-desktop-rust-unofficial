@@ -36,6 +36,7 @@ import { chooseDevices } from "./call-devices";
 import { closeDialogs, pickFromList } from "./dialog";
 import { initAlbums, openAlbums } from "./albums";
 import { avatar, byId, el, errText, formatDuration, icon, ICONS } from "./dom";
+import { type CardHost, flexCard, imageMap } from "./flex";
 import { pickChat } from "./forward";
 import { initGroupCall, refreshGroupCall, runningCall, watchGroupCall } from "./group-call";
 import {
@@ -1137,6 +1138,18 @@ function contactCard(message: MessageItem): HTMLElement {
   return card;
 }
 
+const cardHost: CardHost = {
+  toast: (text) => toast(text),
+  suggest(text) {
+    // LINE on a phone sends it at once; here the user gets to see what will be sent.
+    if (ui.input.value.trim()) return toast("輸入框裡還有文字，請先送出或清掉。");
+    ui.input.value = text;
+    ui.input.dispatchEvent(new Event("input", { bubbles: true }));
+    ui.input.focus();
+    toast("回覆已放進輸入框，按 Enter 送出。");
+  },
+};
+
 /** A call in the chat's history; clicking it calls back, or offers to join a group's call. */
 function callCard(message: MessageItem, { title, detail }: CallInfo): HTMLElement {
   const chat = state.chats.find((c) => c.id === message.chatId);
@@ -1268,6 +1281,12 @@ function messageBody(message: MessageItem): HTMLElement {
   if (message.contentType === "LOCATION" && !message.decryptFailed) return locationCard(message);
   if (message.contentType === "CONTACT" && !message.decryptFailed) return contactCard(message);
   if (message.call) return callCard(message, message.call);
+  const card = message.flex
+    ? flexCard(message.flex, cardHost)
+    : message.rich
+    ? imageMap(message.rich, message.preview, cardHost)
+    : null;
+  if (card) return card;
   switch (message.media?.kind) {
     case "image":
       return imageBubble(message);

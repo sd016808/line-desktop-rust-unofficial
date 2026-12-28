@@ -142,7 +142,7 @@ export class ChatSearch {
       const id = row.dataset.id ?? "";
       if (!wanted.has(id)) continue;
       row.classList.toggle("search-current", id === current);
-      for (const part of row.querySelectorAll<HTMLElement>(".bubble, .file-name, .location-card, .contact-card")) {
+      for (const part of row.querySelectorAll<HTMLElement>(".bubble, .file-name, .location-card, .contact-card, .flex-card")) {
         markText(part, this.#needle, id === current);
       }
     }

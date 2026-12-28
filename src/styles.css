@@ -2174,3 +2174,168 @@ button.small-btn:disabled {
   gap: 6px;
   margin-top: 8px;
 }
+
+/* ---------- LINE's cards (flex.ts) ---------- */
+
+/* Cards bring their own colours, made for a white background, in the dark theme too. */
+.flex-card {
+  position: relative;
+  isolation: isolate;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  color: #111;
+  font-size: 16px;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.flex-carousel {
+  display: flex;
+  gap: 8px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+
+.flex-card .flex-block {
+  flex-shrink: 0;
+}
+
+.flex-card .flex-body {
+  flex-grow: 1;
+}
+
+.flex-box {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.flex-box.column {
+  flex-direction: column;
+}
+
+.flex-header.flex-box,
+.flex-body.flex-box {
+  padding: 20px;
+}
+
+.flex-footer.flex-box {
+  padding: 10px;
+}
+
+.flex-text {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.flex-box.column > .flex-text {
+  flex-shrink: 0;
+}
+
+.flex-text.wrap {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.flex-text.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+}
+
+.flex-image-holder {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.flex-image {
+  max-width: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.flex-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.flex-icon {
+  position: relative;
+}
+
+.flex-button {
+  position: relative;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: #42659a;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.flex-button.small {
+  min-height: 40px;
+}
+
+.flex-button.primary {
+  background-color: #17c950;
+  color: #fff;
+}
+
+.flex-button.secondary {
+  background-color: #dcdfe5;
+  color: #111;
+}
+
+.flex-separator {
+  flex-shrink: 0;
+  height: 1px;
+  background: #d4d6da;
+}
+
+.flex-separator.upright {
+  align-self: stretch;
+  width: 1px;
+  height: auto;
+}
+
+.flex-action {
+  cursor: pointer;
+}
+
+.flex-button:hover {
+  filter: brightness(0.95);
+}
+
+.image-map {
+  position: relative;
+  width: 300px;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.image-map > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.image-map-spot {
+  position: absolute;
+}
