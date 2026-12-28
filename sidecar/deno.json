@@ -1,0 +1,21 @@
+{
+  "tasks": {
+    "test": "LINE_DATA_DIR=.data/test deno test --allow-env --allow-read --allow-write --allow-sys --allow-net=127.0.0.1,0.0.0.0 --allow-import=jsr.io tests"
+  },
+  "imports": {
+    "@evex/linejs": "jsr:@evex/linejs@3.6.14",
+    "@evex-dev/linejs-types": "npm:@evex-dev/linejs-types@^3.6.14",
+    "https://jsr.io/@evex/linejs/3.6.14/client/features/call/srtp.ts": "./src/srtp.ts"
+  },
+  "scopes": {
+    "https://jsr.io/@evex/linejs/3.6.14/": {
+      "node:dgram": "./src/udp.ts"
+    }
+  },
+  "compilerOptions": {
+    "strict": true
+  },
+  "fmt": {
+    "lineWidth": 100
+  }
+}
