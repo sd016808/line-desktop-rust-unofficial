@@ -235,6 +235,49 @@ button.link {
   padding: 4px 9px;
 }
 
+.side-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-tabs button {
+  flex: 1;
+  padding: 9px 0 7px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.side-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.side-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.friend-section button {
+  width: 100%;
+  padding: 10px 14px 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.chat-list[hidden],
+.list-status[hidden],
+.tools-row[hidden] {
+  display: none;
+}
+
 .sidebar-tools {
   display: flex;
   flex-direction: column;
@@ -1697,6 +1740,18 @@ button.small-btn:disabled {
   color: var(--muted);
   font-size: 10px;
   line-height: 15px;
+}
+
+.chat-title .chat-flag {
+  margin-left: 8px;
+  font-weight: normal;
+  vertical-align: 2px;
+}
+
+.chat-section {
+  padding: 12px 14px 6px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 /* ---------- calls ---------- */

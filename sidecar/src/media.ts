@@ -7,7 +7,7 @@ import { Buffer } from "node:buffer";
 import { mkdirSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { errorMessage, log } from "./io.ts";
-import { fetchSealed } from "./obs.ts";
+import { fetchSealed, inSquare } from "./obs.ts";
 import { cacheDir } from "./paths.ts";
 import { requireClient } from "./session.ts";
 import { contentTypeName, formatSize, requireDigits } from "./util.ts";
@@ -257,7 +257,7 @@ async function download(id: string, wantPreview: boolean): Promise<MediaFile> {
     const file = await client.base.obs.downloadMessageData({
       messageId: id,
       isPreview: variant === "preview",
-      isSquare: false,
+      isSquare: inSquare(raw),
     });
     if (file.name && !knownNames.has(id)) knownNames.set(id, file.name);
     blob = file;
@@ -290,7 +290,7 @@ async function videoPreview(id: string, raw: Message): Promise<MediaFile> {
     if (!response.ok) throw new Error(`沒有預覽圖（HTTP ${response.status}）`);
     bytes = new Uint8Array(await response.arrayBuffer());
   } else {
-    const file = await client.base.obs.downloadMessageData({ messageId: id, isPreview: true, isSquare: false });
+    const file = await client.base.obs.downloadMessageData({ messageId: id, isPreview: true, isSquare: inSquare(raw) });
     bytes = new Uint8Array(await file.arrayBuffer());
   }
   const ext = sniffExt(bytes);

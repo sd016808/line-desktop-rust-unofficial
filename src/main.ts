@@ -6,12 +6,14 @@ import {
   type CallInfo,
   type ChatSummary,
   type EmojiItem,
+  type Friend,
   type LineEvent,
   type MemberInfo,
   type Mention,
   type MediaKind,
   type MessageItem,
   type Profile,
+  type ReactionItem,
   type ReactionKind,
   type RestoreResult,
   type StickerInfo,
@@ -19,6 +21,7 @@ import {
   onSidecarExit,
   onSidecarLog,
   request,
+  sendNotice,
   restartSidecar,
 } from "./api";
 import {
@@ -59,6 +62,7 @@ import { MentionPicker, type MentionTarget } from "./mention";
 import { closeMenu, type MenuItem, showMenu } from "./menu";
 import { flashTaskbar, notify, notifyAboutApp, notifySettings, setNotifySetting, showUnread } from "./notify";
 import { initNotes, openNotes } from "./notes";
+import { FriendList, friendMatches, friendRow, personRow } from "./friends";
 import { isPinned, loadPins, sortChats, togglePin } from "./pins";
 import { initProfiles, openProfile } from "./profile";
 import { ChatSearch } from "./search";
@@ -130,6 +134,11 @@ const ui = {
   markAllRead: byId<HTMLButtonElement>("mark-all-read"),
   chatList: byId<HTMLUListElement>("chat-list"),
   listStatus: byId("list-status"),
+  tabChats: byId<HTMLButtonElement>("tab-chats"),
+  tabFriends: byId<HTMLButtonElement>("tab-friends"),
+  chatTools: byId("chat-tools"),
+  friendList: byId<HTMLUListElement>("friend-list"),
+  friendStatus: byId("friend-status"),
   chatHeader: byId("chat-header"),
   messages: byId("messages"),
   searchBar: byId("search-bar"),
@@ -186,6 +195,11 @@ const state = {
   unseenBelow: 0,
   loadingOlder: false,
   filter: "",
+  /** Every group, by name, for the search: LINE's list lacks those that have been silent for long. */
+  groups: null as ChatSummary[] | null,
+  friends: null as Friend[] | null,
+  friendsError: "",
+  tab: "chats" as "chats" | "friends",
   sendReadReceipts: localStorage.getItem("sendReadReceipts") !== "false",
 };
 
@@ -194,8 +208,12 @@ const picker = new StickerPicker(
   (sticker) => void sendSticker(sticker),
 );
 
-/** Groups and the older multi-person rooms, which have member lists. */
-const hasMembers = (chatId: string) => /^[cr]/.test(chatId);
+/** Groups and the older multi-person rooms: they can be called, and have notes and albums. */
+const isGroupChat = (chatId: string) => /^[cr]/.test(chatId);
+/** A community's chat (社群). */
+const isSquare = (chatId: string) => chatId.startsWith("m");
+/** Chats with member lists. */
+const hasMembers = (chatId: string) => isGroupChat(chatId) || isSquare(chatId);
 
 /** Who can be @mentioned in the open chat: @All, then the other members (groups only). */
 function mentionTargets(): MentionTarget[] | null {
@@ -206,6 +224,8 @@ function mentionTargets(): MentionTarget[] | null {
   const others = members
     .filter((m) => m.mid !== state.profile?.mid)
     .sort((a, b) => a.name.localeCompare(b.name, "zh-TW"));
+  // In a community only its admins may do that.
+  if (isSquare(chatId)) return others;
   return [{ all: true, name: "All", detail: "提及所有成員" }, ...others];
 }
 
@@ -272,6 +292,12 @@ function resetState() {
   state.readers.clear();
   state.replies.clear();
   state.members.clear();
+  state.groups = null;
+  state.friends = null;
+  state.friendsError = "";
+  friendsLoadedAt = 0;
+  ui.search.value = state.filter = "";
+  showTab("chats");
   state.unreadFrom = null;
   state.unseenBelow = 0;
   dropCall();
@@ -418,6 +444,110 @@ function loginFailedText(message: string, resumable: boolean): string {
 
 // ---------- chat list ----------
 
+/** Turns LINE's unread count into the one to show. */
+function setUnread(chat: ChatSummary) {
+  chat.unread = unreadShown(chat.id, chat.unread, chat.lastTime);
+  // The list may have been made just before the chat was read on the phone.
+  if (isChecked(chat.id, chat.lastMessageId)) chat.unread = 0;
+}
+
+/** LINE's news about one chat in the list. */
+function onChatNews(chat: ChatSummary) {
+  const index = state.chats.findIndex((c) => c.id === chat.id);
+  if (index < 0) return scheduleRefresh();
+  setUnread(chat);
+  if (chat.id === state.activeChatId && document.hasFocus() && !document.hidden) chat.unread = 0;
+  state.chats[index] = chat;
+  sortChats(state.chats);
+  renderChatList();
+  if (chat.id === state.activeChatId) renderChatHeader();
+}
+
+const friendList = new FriendList(ui.friendList, ui.friendStatus, {
+  open: openById,
+  profile: (friend) => openProfile(friend),
+  activeChatId: () => state.activeChatId,
+  retry: () => loadPeople(),
+});
+
+function renderFriends() {
+  if (state.tab !== "friends") return;
+  friendList.show({ friends: state.friends, groups: state.groups, error: state.friendsError }, state.filter);
+}
+
+function showTab(tab: "chats" | "friends") {
+  state.tab = tab;
+  const friends = tab === "friends";
+  ui.tabChats.setAttribute("aria-selected", String(!friends));
+  ui.tabFriends.setAttribute("aria-selected", String(friends));
+  ui.chatList.hidden = ui.listStatus.hidden = ui.chatTools.hidden = friends;
+  ui.friendList.hidden = ui.friendStatus.hidden = !friends;
+  ui.search.placeholder = friends ? "搜尋好友和群組" : "搜尋聊天和好友";
+  if (!friends) return;
+  renderFriends();
+  loadPeople();
+}
+
+/** Opens a chat by the id of a chat, a friend or a group; it may not be in the list yet. */
+function openById(id: string) {
+  const friend = state.friends?.find((f) => f.mid === id);
+  if (friend) return openChatWith(friend);
+  const group = state.groups?.find((g) => g.id === id);
+  if (group && !state.chats.some((c) => c.id === id)) state.chats.push({ ...group });
+  void openChat(id);
+}
+
+/** The friend list is asked for again after this long, when it is needed. */
+const FRIENDS_FRESH_MS = 10 * 60_000;
+let friendsLoadedAt = 0;
+let friendsJob: Promise<void> | null = null;
+
+function loadFriends(): Promise<void> {
+  if (state.friends && Date.now() - friendsLoadedAt < FRIENDS_FRESH_MS) return Promise.resolve();
+  friendsJob ??= (async () => {
+    const account = state.profile?.mid;
+    state.friendsError = "";
+    renderFriends();
+    try {
+      const friends = await request<Friend[]>("people.friends");
+      if (!account || state.profile?.mid !== account) return;
+      state.friends = friends;
+      friendsLoadedAt = Date.now();
+    } catch (e) {
+      // With an older list at hand, that one will do.
+      if (!state.friends && state.profile?.mid === account) state.friendsError = errText(e);
+    }
+    renderFriends();
+    if (state.filter.trim()) renderChatList();
+  })().finally(() => (friendsJob = null));
+  return friendsJob;
+}
+
+/** What the search and the 好友 tab need besides the chats. */
+function loadPeople() {
+  void loadFriends();
+  void loadGroups();
+}
+
+let loadingGroups = false;
+/** Gets the names of all groups, once they are needed. */
+async function loadGroups() {
+  if (state.groups || loadingGroups) return;
+  loadingGroups = true;
+  const account = state.profile?.mid;
+  try {
+    const groups = await request<ChatSummary[]>("chats.groups");
+    if (state.profile?.mid !== account) return;
+    state.groups = groups;
+    renderChatList();
+    renderFriends();
+  } catch (e) {
+    console.warn("groups failed", e); // tried again with the next letter
+  } finally {
+    loadingGroups = false;
+  }
+}
+
 let refreshing: Promise<void> | null = null;
 function refreshChats(): Promise<void> {
   refreshing ??= (async () => {
@@ -425,11 +555,7 @@ function refreshChats(): Promise<void> {
     ui.refreshBtn.disabled = true;
     try {
       const chats = await request<ChatSummary[]>("chats.list");
-      for (const chat of chats) {
-        chat.unread = unreadShown(chat.id, chat.unread, chat.lastTime);
-        // The list may have been made just before the chat was read on the phone.
-        if (isChecked(chat.id, chat.lastMessageId)) chat.unread = 0;
-      }
+      for (const chat of chats) setUnread(chat);
       // A chat opened from a profile is not in LINE's list until something is written in it.
       const open = activeChat();
       state.chats = open && !chats.some((c) => c.id === open.id) ? [...chats, open] : chats;
@@ -480,6 +606,11 @@ function renderChatList() {
     item.dataset.id = chat.id;
     const top = el("div", "chat-top");
     top.append(el("span", "chat-name", chat.name));
+    if (isSquare(chat.id)) {
+      const flag = el("span", "chat-flag", "社群");
+      if (chat.community) flag.title = chat.community;
+      top.append(flag);
+    }
     if (!listed) top.append(el("span", "chat-flag", "已隱藏"));
     if (isMuted(chat.id, chat.muted)) top.append(icon("muted", "muted-mark", "已關閉通知"));
     if (pinned) top.append(icon("pin", "pin-mark", "已釘選"));
@@ -494,9 +625,18 @@ function renderChatList() {
     item.append(avatar(chat.name, chat.picture), body);
     frag.append(item);
   }
+  if (query) {
+    const listed = new Set(state.chats.map((c) => c.id));
+    const quiet = (state.groups ?? []).filter((g) => !listed.has(g.id) && g.name.toLowerCase().includes(query));
+    const friends = (state.friends ?? []).filter((f) => !listed.has(f.mid) && friendMatches(f, query));
+    friends.sort((a, b) => Number(!!a.official) - Number(!!b.official) || a.name.localeCompare(b.name, "zh-TW"));
+    if (friends.length) frag.append(el("li", "chat-section", "好友"), ...friends.map((f) => friendRow(f)));
+    if (quiet.length) frag.append(el("li", "chat-section", "很久沒有訊息的群組"), ...quiet.map((g) => personRow(g)));
+    shown += friends.length + quiet.length;
+  }
   ui.chatList.replaceChildren(frag);
   if (state.chats.length) {
-    ui.listStatus.textContent = shown ? "" : query ? "找不到符合的聊天" : "沒有聊天（隱藏的聊天可以用搜尋找到）";
+    ui.listStatus.textContent = shown ? "" : query ? (state.friends || state.friendsError ? "找不到符合的聊天或好友" : "正在找好友…") : "沒有聊天（隱藏的聊天可以用搜尋找到）";
   }
   if (!markingAll) ui.markAllRead.disabled = unreadChats === 0;
   showUnread(unreadTotal);
@@ -552,6 +692,8 @@ function closeActiveChat() {
   search.close();
   mentionPicker.close();
   state.activeChatId = null;
+  sendNotice("chats.watch", { chatId: null });
+  friendList.mark();
   state.unreadFrom = null;
   state.unseenBelow = 0;
   renderReplyBar();
@@ -680,13 +822,13 @@ function headerButton(name: keyof typeof ICONS, label: string, onClick: () => vo
 
 /** Friends can be called, and groups have calls to join; official accounts cannot be called from here. */
 const canCall = (chat: ChatSummary) =>
-  hasMembers(chat.id) || (chat.type === "USER" && !chat.official && chat.id !== state.profile?.mid);
+  isGroupChat(chat.id) || (chat.type === "USER" && !chat.official && chat.id !== state.profile?.mid);
 
 /** Asks before calling, with a menu under `from`: a wrong click must not ring somebody's phone. */
 function offerCall(from: HTMLElement, chat: ChatSummary) {
   const { left, bottom } = from.getBoundingClientRect();
   let label = `打電話給「${chat.name}」`;
-  if (hasMembers(chat.id)) {
+  if (isGroupChat(chat.id)) {
     const running = runningCall(chat.id);
     if (running?.video) return toast("這個群組正在視訊通話，這裡還不能加入，請用手機加入。");
     label = running ? `加入「${chat.name}」的語音通話` : `在「${chat.name}」開始群組語音通話`;
@@ -719,18 +861,20 @@ function renderChatHeader() {
     return;
   }
   const title = el("span", "chat-title", chat.name);
+  if (isSquare(chat.id)) title.append(el("span", "chat-flag", chat.community ? `社群：${chat.community}` : "社群"));
   const actions = el("div", "header-actions");
   if (canCall(chat)) {
-    const callBtn = headerButton("phone", hasMembers(chat.id) ? "群組語音通話" : "語音通話", () => offerCall(callBtn, chat));
+    const callBtn = headerButton("phone", isGroupChat(chat.id) ? "群組語音通話" : "語音通話", () => offerCall(callBtn, chat));
     actions.append(callBtn);
   }
   if (hasMembers(chat.id)) {
     const members = state.members.get(chat.id);
     const membersBtn = headerButton("members", "成員", () => void showMembers(chat));
-    if (members) membersBtn.append(el("span", "header-count", String(members.length)));
+    const count = chat.memberCount ?? members?.length;
+    if (count) membersBtn.append(el("span", "header-count", String(count)));
     actions.append(membersBtn);
   }
-  if (hasMembers(chat.id) || canCall(chat)) {
+  if (isGroupChat(chat.id) || canCall(chat)) {
     actions.append(
       headerButton("album", "相簿", () => openAlbums(chat.id, chat.name)),
       headerButton("note", "記事本", () => openNotes(chat.id, chat.name)),
@@ -785,7 +929,8 @@ async function showMembers(chat: ChatSummary) {
     Number(b.mid === me) - Number(a.mid === me) || a.name.localeCompare(b.name, "zh-TW")
   );
   const picked = await pickFromList(sorted, {
-    title: `成員（${members.length}）`,
+    title: `成員（${Math.max(members.length, chat.memberCount ?? 0)}）`,
+    footer: isSquare(chat.id) && (chat.memberCount ?? 0) > members.length + 20 ? `這裡只列出 ${members.length} 位` : undefined,
     hint: "點一下成員，看個人檔案或在訊息裡 @提及",
     placeholder: "搜尋成員",
     empty: members.length ? "找不到符合的成員" : "讀不到成員名單",
@@ -845,6 +990,7 @@ async function openChat(chatId: string) {
   state.unseenBelow = 0;
   state.unreadFrom = null;
   renderChatList();
+  friendList.mark();
   renderChatHeader();
   ui.composer.hidden = false;
   ui.input.value = state.drafts.get(chatId) ?? "";
@@ -853,7 +999,8 @@ async function openChat(chatId: string) {
   if (hasMembers(chatId)) {
     loadMembers(chatId).catch((e) => console.warn("members failed", e));
   }
-  watchGroupCall(hasMembers(chatId) ? chatId : null);
+  watchGroupCall(isGroupChat(chatId) ? chatId : null);
+  sendNotice("chats.watch", { chatId });
 
   if (!state.messages.has(chatId)) {
     ui.messages.replaceChildren(el("div", "placeholder", "載入訊息…"));
@@ -942,7 +1089,7 @@ function renderMessages() {
     frag.append(messageRow(message, isGroup, head));
     previous = message;
   }
-  if (!list.length) frag.append(el("div", "placeholder", "還沒有訊息"));
+  if (!list.length) frag.append(el("div", "placeholder", "這裡沒有訊息。很久以前的聊天記錄只留在手機上，LINE 不會提供給電腦；直接傳新訊息就能繼續聊。"));
   ui.messages.replaceChildren(frag);
   search.highlight(ui.messages);
   updateJumpButton();
@@ -1157,7 +1304,7 @@ function callCard(message: MessageItem, { title, detail }: CallInfo): HTMLElemen
   if (detail) info.append(el("div", "card-detail", detail));
   card.append(icon("phone", "card-icon"), info);
   if (chat && canCall(chat)) {
-    card.title = hasMembers(chat.id) ? "群組語音通話" : "打電話";
+    card.title = isGroupChat(chat.id) ? "群組語音通話" : "打電話";
     card.addEventListener("click", () => offerCall(card, chat));
   } else {
     card.disabled = true;
@@ -1242,7 +1389,12 @@ function reactionsPill(message: MessageItem): HTMLElement | null {
   pill.textContent = order.slice(0, 3).map(([type]) => REACTION_EMOJI[type]).join("") +
     (list.length > 1 ? ` ${list.length}` : "");
   pill.title = order
-    .map(([type, from]) => `${REACTION_EMOJI[type]} ${from.map((mid) => memberName(message.chatId, mid)).join("、")}`)
+    .map(([type, from]) => {
+      const names = from.filter(Boolean).map((mid) => memberName(message.chatId, mid));
+      const others = from.length - names.length;
+      if (others) names.push(names.length ? `另外 ${others} 人` : `${others} 人`);
+      return `${REACTION_EMOJI[type]} ${names.join("、")}`;
+    })
     .join("\n");
   pill.classList.toggle("mine", list.some((r) => r.from === state.profile?.mid));
   pill.addEventListener("click", (e) => openMessageMenu(e, message));
@@ -1571,7 +1723,7 @@ function onIncomingMessage(message: MessageItem) {
     if (wasAtBottom || message.isMine) scrollToBottom();
     if (viewing && !message.isMine) markActiveChatRead();
   }
-  if (result !== "updated" && !message.isMine && !message.edited && !focused) notifyMessage(message);
+  if (result !== "updated" && !message.isMine && !message.edited && !message.quiet && !focused) notifyMessage(message);
 }
 
 /** A Windows notification (and a flashing taskbar button) for a message that came in unseen. */
@@ -1684,6 +1836,23 @@ function onReaction(chatId: string, messageId: string, from: string, type: React
   rerenderRow(message);
 }
 
+function onReactions(chatId: string, messageId: string, reactions: ReactionItem[]) {
+  const message = findMessage(chatId, messageId);
+  if (!message) return;
+  message.reactions = reactions;
+  rerenderRow(message);
+}
+
+/** A chat's messages have to be loaded again; what is being typed stays. */
+function onChatReset(chatId: string) {
+  state.messages.delete(chatId);
+  state.hasOlder.delete(chatId);
+  if (state.activeChatId !== chatId) return;
+  state.drafts.set(chatId, ui.input.value);
+  state.activeChatId = null;
+  void openChat(chatId);
+}
+
 function onUnsend(chatId: string, messageId: string) {
   const message = findMessage(chatId, messageId);
   if (message && !message.unsent) {
@@ -1781,7 +1950,13 @@ function renderReplyBar() {
 }
 
 async function forwardMessage(message: MessageItem) {
-  const target = await pickChat(state.chats, "轉傳到…", (name, picture) => avatar(name, picture, "small"));
+  if (!state.friends) await Promise.race([loadFriends(), sleep(3000)]);
+  const listed = new Set(state.chats.map((c) => c.id));
+  const others = (state.friends ?? [])
+    .filter((f) => !f.official && !listed.has(f.mid))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-TW"))
+    .map((f): ChatSummary => ({ id: f.mid, type: "USER", name: f.name, picture: f.picture, unread: 0, lastText: "", lastTime: 0 }));
+  const target = await pickChat([...state.chats, ...others], "轉傳到…", (name, picture) => avatar(name, picture, "small"));
   if (!target) return;
   try {
     let sent: MessageItem;
@@ -1811,13 +1986,13 @@ async function unsendMessage(message: MessageItem) {
   });
   if (!ok) return;
   try {
-    await request("messages.unsend", { messageId: message.id });
+    await request("messages.unsend", { chatId: message.chatId, messageId: message.id });
     onUnsend(message.chatId, message.id);
   } catch (e) {
     const text = errText(e);
     toast(
       /MESSAGE_NOT_DESTRUCTIBLE/.test(text)
-        ? "LINE 不允許收回這則訊息。官方帳號的聊天、社群和舊式多人聊天室都不能收回；" +
+        ? "LINE 不允許收回這則訊息。官方帳號的聊天和舊式多人聊天室都不能收回；" +
           "台灣、日本、泰國的帳號只能收回 1 小時內的訊息（LINE Premium 是 7 天）。"
         : `無法收回：${text}`,
     );
@@ -2262,6 +2437,8 @@ async function enterMain(profile: Profile) {
   ui.mainView.hidden = false;
   showEmptyConversation();
   await refreshChats();
+  // Ready for the 好友 tab and the search.
+  loadPeople();
 }
 
 function handleEvent(event: LineEvent) {
@@ -2298,6 +2475,18 @@ function handleEvent(event: LineEvent) {
       break;
     case "reaction":
       onReaction(event.data.chatId, event.data.messageId, event.data.from, event.data.type);
+      break;
+    case "reactions":
+      onReactions(event.data.chatId, event.data.messageId, event.data.reactions);
+      break;
+    case "chat":
+      if (state.profile) onChatNews(event.data);
+      break;
+    case "chats.changed":
+      if (state.profile) scheduleRefresh();
+      break;
+    case "chat.reset":
+      onChatReset(event.data.chatId);
       break;
     case "unsend":
       onUnsend(event.data.chatId, event.data.messageId);
@@ -2385,6 +2574,10 @@ function bindUi() {
   initProfiles({
     openChat: openChatWith,
     call: (mid) => void startCall(mid),
+    added: () => {
+      friendsLoadedAt = 0;
+      if (state.friends) void loadFriends();
+    },
     mention: (person) => mentionPicker.insert(person),
     drawText: appendMessageText,
     toast,
@@ -2440,6 +2633,9 @@ function bindUi() {
   ui.refreshBtn.addEventListener("click", () => {
     // Member lists reload too, for people who joined or left.
     state.members.clear();
+    state.groups = null;
+    friendsLoadedAt = 0;
+    if (state.filter.trim() || state.tab === "friends") loadPeople();
     const chatId = state.activeChatId;
     if (chatId && hasMembers(chatId)) loadMembers(chatId).catch((e) => console.warn("members failed", e));
     void refreshChats();
@@ -2447,7 +2643,9 @@ function bindUi() {
   ui.logoutBtn.addEventListener("click", () => void onLogoutClick());
   ui.search.addEventListener("input", () => {
     state.filter = ui.search.value;
+    if (state.filter.trim()) loadPeople();
     renderChatList();
+    renderFriends();
   });
   ui.readToggle.checked = state.sendReadReceipts;
   ui.readToggle.addEventListener("change", () => {
@@ -2458,8 +2656,11 @@ function bindUi() {
   ui.markAllRead.addEventListener("click", () => void markAllRead());
   ui.chatList.addEventListener("click", (e) => {
     const item = (e.target as HTMLElement).closest<HTMLElement>(".chat-item");
-    if (item?.dataset.id) void openChat(item.dataset.id);
+    const id = item?.dataset.id;
+    if (id) openById(id);
   });
+  ui.tabChats.addEventListener("click", () => showTab("chats"));
+  ui.tabFriends.addEventListener("click", () => showTab("friends"));
   ui.chatList.addEventListener("contextmenu", onChatContextMenu);
   ui.messages.addEventListener("contextmenu", onMessageContextMenu);
   ui.settingsBtn.addEventListener("click", openSettingsMenu);

@@ -8,7 +8,7 @@ import { CONTENT_TYPE_OF_UPLOAD, sealedOrPlain, sendUpload } from "./send.ts";
 import { myMid, pictureUrl, requireClient } from "./session.ts";
 import { contentTypeName, field, listOf, requireDigits, requireString, toBigInt } from "./util.ts";
 
-export type ChatKind = "USER" | "GROUP" | "ROOM" | "OTHER";
+export type ChatKind = "USER" | "GROUP" | "ROOM" | "SQUARE" | "OTHER";
 
 export interface ChatSummary {
   id: string;
@@ -20,6 +20,9 @@ export interface ChatSummary {
   muted?: boolean;
   /** A chat with an official account, where LINE allows fewer things (no 收回, for one). */
   official?: boolean;
+  /** A community's chat (SQUARE) with a name of its own: the name of the community. */
+  community?: string;
+  memberCount?: number;
   lastText: string;
   lastTime: number;
   /** The newest message's id, for marking the chat read without opening it. */
@@ -50,6 +53,7 @@ export interface StickerInfo {
 export type ReactionKind = "NICE" | "LOVE" | "FUN" | "AMAZING" | "SAD" | "OMG" | "OTHER";
 
 export interface ReactionItem {
+  /** Empty when LINE does not say who, as in communities. */
   from: string;
   type: ReactionKind;
 }
@@ -122,6 +126,8 @@ export interface MessageItem {
   /** Its sender took it back (收回). */
   unsent?: boolean;
   edited?: boolean;
+  /** Arrived long after it was sent: no notification. */
+  quiet?: boolean;
   createdTime: number;
   deliveredTime: number;
 }
@@ -146,6 +152,8 @@ const PLACEHOLDERS: Record<string, string> = {
 export const STICKER_CDN = "https://stickershop.line-scdn.net/stickershop/v1/sticker";
 const STICON_CDN = "https://stickershop.line-scdn.net/sticonshop/v1/sticon";
 const USER_MID = /^u[0-9a-f]{32}$/i;
+/** Also the member ids of communities, which start with "p". */
+const MENTION_MID = /^[up][0-9a-f]{32}$/i;
 
 interface NameInfo {
   name: string;
@@ -155,6 +163,11 @@ interface NameInfo {
 }
 
 const names = new Map<string, NameInfo>();
+
+/** Communities look up their members by themselves. */
+export function rememberName(mid: string, { name, picture }: NameInfo): void {
+  names.set(mid, { name, picture });
+}
 
 export function clearCaches(): void {
   names.clear();
@@ -268,7 +281,7 @@ function mentionsOf(meta: Record<string, string>, text: string): Mention[] | und
       if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start || end > text.length) {
         continue;
       }
-      const mid = typeof m.M === "string" && USER_MID.test(m.M) ? m.M : undefined;
+      const mid = typeof m.M === "string" && MENTION_MID.test(m.M) ? m.M : undefined;
       out.push({ start, end, mid, all: String(m.A ?? "") === "1" || undefined });
     }
     return out.length ? out.sort((a, b) => a.start - b.start) : undefined;
@@ -310,7 +323,7 @@ export function emojiItems(resources: unknown, text: string): EmojiItem[] | unde
 }
 
 /** contentMetadata.MENTION for the @mentions the UI marked in `text`. */
-function mentionMetadata(value: unknown, text: string): Record<string, string> {
+export function mentionMetadata(value: unknown, text: string): Record<string, string> {
   const mentionees: Array<Record<string, string>> = [];
   for (const m of Array.isArray(value) ? value.slice(0, 20) : []) {
     const start = Number(m?.start);
@@ -319,7 +332,7 @@ function mentionMetadata(value: unknown, text: string): Record<string, string> {
       continue;
     }
     if (m?.all === true) mentionees.push({ S: String(start), E: String(end), A: "1" });
-    else if (typeof m?.mid === "string" && USER_MID.test(m.mid)) {
+    else if (typeof m?.mid === "string" && MENTION_MID.test(m.mid)) {
       mentionees.push({ S: String(start), E: String(end), M: m.mid });
     }
   }
@@ -491,7 +504,7 @@ function echoOf(sent: Message | undefined, me: string, chatId: string, fields: P
 }
 
 /** Runs `fn` over `items` with at most `limit` calls in flight, keeping the order. */
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
   const worker = async () => {
@@ -671,6 +684,26 @@ export async function listChats(): Promise<ChatSummary[]> {
   return chats.sort((a, b) => b.lastTime - a.lastTime);
 }
 
+/**
+ * Every group this account is in, by name only. The chat list lacks the ones that have been silent
+ * for long; with these, searching finds them.
+ */
+export async function allGroups(): Promise<ChatSummary[]> {
+  const client = requireClient();
+  const { memberChatMids } = await client.base.talk.getAllChatMids({
+    request: { withMemberChats: true, withInvitedChats: false },
+    syncReason: "INTERNAL",
+  });
+  const mids = memberChatMids ?? [];
+  await resolveGroups(client, mids);
+  return mids.flatMap((mid) => {
+    const info = names.get(mid);
+    if (!info) return [];
+    const { name, picture, muted } = info;
+    return [{ id: mid, type: chatKind(mid), name, picture, muted: muted || undefined, unread: 0, lastText: "", lastTime: 0 }];
+  });
+}
+
 export async function listMessages(params: Record<string, unknown>): Promise<MessageItem[]> {
   const client = requireClient();
   const me = myMid(client);
@@ -808,6 +841,18 @@ export async function sendSticker(params: Record<string, unknown>): Promise<Mess
   return toItem(echo, me, false, chatId);
 }
 
+/** Tells the UI how much of a file has gone out. */
+export function uploadProgress(params: Record<string, unknown>): (sent: number, total: number) => void {
+  const uploadId = typeof params.uploadId === "string" ? params.uploadId : "";
+  let told = 0;
+  return (sent, total) => {
+    // A few times a second is enough, but the end must not be missed.
+    if (!uploadId || (sent < total && Date.now() - told < 200)) return;
+    told = Date.now();
+    emit("upload", { uploadId, sent, total });
+  };
+}
+
 /** Sends an image, video or file, end-to-end encrypted where the chat can use it. */
 export async function sendFile(params: Record<string, unknown>): Promise<MessageItem> {
   const client = requireClient();
@@ -815,14 +860,7 @@ export async function sendFile(params: Record<string, unknown>): Promise<Message
   const chatId = requireString(params, "chatId");
   if (!/^[ucr]/.test(chatId)) throw new Error("這種聊天不能傳送檔案");
   const upload = await readUpload(params);
-  const uploadId = typeof params.uploadId === "string" ? params.uploadId : "";
-  let told = 0;
-  const sent = await sendUpload(client, me, chatId, upload, undefined, (done, total) => {
-    // A few times a second is enough, but the end must not be missed.
-    if (!uploadId || (done < total && Date.now() - told < 200)) return;
-    told = Date.now();
-    emit("upload", { uploadId, sent: done, total });
-  });
+  const sent = await sendUpload(client, me, chatId, upload, undefined, uploadProgress(params));
   const echo = echoOf(sent, me, chatId, {
     text: "",
     contentType: CONTENT_TYPE_OF_UPLOAD[upload.type],

@@ -84,6 +84,7 @@ async function uploadPlain(
   upload: Upload,
   blob: Blob,
   waits: readonly number[],
+  newest: () => Promise<Message[]>,
 ): Promise<Message> {
   const contentType = CONTENT_TYPE_OF_UPLOAD[upload.type];
   const started = Date.now();
@@ -98,7 +99,7 @@ async function uploadPlain(
   for (const wait of waits) {
     await new Promise((resolve) => setTimeout(resolve, wait));
     // LINE has the file by now, so a failing lookup must not make it look unsent.
-    const recent = await client.base.talk.getRecentMessagesV2({ messageBoxId: chatId, messagesCount: 10 })
+    const recent = await newest()
       .catch((error) => log("查不到剛傳出去的檔案：", errorMessage(error)));
     // Files are sent one at a time, so the newest match is this one. The minute of slack covers
     // a computer clock that differs from LINE's.
@@ -123,6 +124,8 @@ export async function sendUpload(
   upload: Upload,
   waits: readonly number[] = LOOKUP_WAITS,
   progress: (sent: number, total: number) => void = () => {},
+  newest: () => Promise<Message[]> = () =>
+    client.base.talk.getRecentMessagesV2({ messageBoxId: chatId, messagesCount: 10 }),
 ): Promise<Message> {
   /** Runs one way of sending; `copies` is how many times the file goes out in it. */
   const counted = <T>(copies: number, job: () => Promise<T>) => {
@@ -135,7 +138,7 @@ export async function sendUpload(
     }, job);
   };
   const blob = new Blob([upload.bytes as Uint8Array<ArrayBuffer>], { type: upload.mime });
-  const plain = () => counted(1, () => uploadPlain(client, me, chatId, upload, blob, waits));
+  const plain = () => counted(1, () => uploadPlain(client, me, chatId, upload, blob, waits, newest));
   const sealed = async () => {
     // Fetches the keys first: a chat that cannot use Letter Sealing shows up here, before a large
     // file has been uploaded for nothing.
@@ -152,8 +155,9 @@ export async function sendUpload(
       }));
   };
   try {
-    // linejs has no encrypted upload for the older multi-person rooms ("r…").
-    return chatId.startsWith("r") ? await plain() : await sealedOrPlain(client, chatId, sealed, plain);
+    // linejs has no encrypted upload for the older multi-person rooms ("r…"), and communities
+    // ("m…") have no encryption at all.
+    return /^[rm]/.test(chatId) ? await plain() : await sealedOrPlain(client, chatId, sealed, plain);
   } catch (error) {
     throw explain(error);
   }

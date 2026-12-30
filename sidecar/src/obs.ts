@@ -116,12 +116,15 @@ export async function fetchSealed(client: Client, raw: Message, suffix: string, 
   });
 }
 
+/** Files of communities ("m…") are kept apart from those of other chats. */
+export const inSquare = (raw: Message): boolean => String(raw.to ?? "").startsWith("m");
+
 /** A message's unencrypted file. */
 export async function fetchPlain(client: Client, raw: Message, range?: string): Promise<Response> {
   const headers: Record<string, string> = range ? { range } : {};
   // Media from official accounts and bots is served from a plain URL, which needs no login.
   const url = (raw.contentMetadata as Record<string, string> | undefined)?.DOWNLOAD_URL;
-  return await client.base.fetch(url || `https://${OBS_HOST}/r/talk/m/${raw.id}`, {
+  return await client.base.fetch(url || `https://${OBS_HOST}/r/${inSquare(raw) ? "g2" : "talk"}/m/${raw.id}`, {
     headers: url ? headers : { ...client.base.request.getHeader("GET"), ...headers },
     signal: AbortSignal.timeout(DOWNLOAD_MS),
   });

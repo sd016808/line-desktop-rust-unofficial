@@ -4,7 +4,7 @@ import type { Client } from "@evex/linejs";
 import { callHome } from "./home.ts";
 import { errorMessage, log } from "./io.ts";
 import { myMid, pictureUrl } from "./session.ts";
-import { type EmojiItem, emojisOf } from "./talk.ts";
+import { type EmojiItem, emojisOf, mapLimit } from "./talk.ts";
 import { requireString } from "./util.ts";
 
 export interface PersonProfile {
@@ -22,6 +22,8 @@ export interface PersonProfile {
   friend?: boolean;
   blocked?: boolean;
   official?: boolean;
+  /** Someone in a community, known only there: what they are in it. */
+  community?: string;
 }
 
 function requireUser(params: Record<string, unknown>): string {
@@ -86,6 +88,50 @@ export async function profile(client: Client, params: Record<string, unknown>): 
     blocked: !!(found.blockDetail?.user || found.blockDetail?.bot),
     official: userType === "BOT" || userType === 2,
   };
+}
+
+/** Someone in the friend list. */
+export interface Friend {
+  mid: string;
+  name: string;
+  /** Their own name, when this account has given them another. */
+  ownName?: string;
+  picture?: string;
+  status?: string;
+  favorite?: boolean;
+  official?: boolean;
+}
+
+const FRIEND_BATCH = 100;
+
+/** Every friend and official account, without the ones hidden or blocked on the phone. */
+export async function friends(client: Client): Promise<Friend[]> {
+  const mids = [...new Set(await client.base.talk.getAllContactIds({ syncReason: "INTERNAL" }) ?? [])]
+    .filter((mid) => /^u[0-9a-f]{32}$/.test(mid) && mid !== myMid(client));
+  const batches = Array.from(
+    { length: Math.ceil(mids.length / FRIEND_BATCH) },
+    (_, i) => mids.slice(i * FRIEND_BATCH, (i + 1) * FRIEND_BATCH),
+  );
+  const replies = await mapLimit(batches, 3, (batch) => client.base.relation.getContactsV3({ mids: batch }));
+  const out: Friend[] = [];
+  for (const { responses } of replies) {
+    for (const { targetUserMid: mid, targetProfileDetail: detail, friendDetail, blockDetail, userType } of responses ?? []) {
+      const { user, bot } = friendDetail ?? {};
+      if (!mid || !detail || !(user || bot) || user?.hidden || bot?.hidden || blockDetail?.user || blockDetail?.bot) continue;
+      const kind = userType as unknown;
+      const given = user?.overriddenName;
+      out.push({
+        mid,
+        name: given || detail.profileName || "（沒有名字）",
+        ownName: given && given !== detail.profileName ? detail.profileName : undefined,
+        picture: pictureUrl(detail.picturePath),
+        status: detail.statusMessage?.content?.slice(0, 100) || undefined,
+        favorite: Number(user?.favoriteTime ?? bot?.favoriteTime ?? 0) > 0 || undefined,
+        official: !!bot || kind === "BOT" || kind === 2 || undefined,
+      });
+    }
+  }
+  return out;
 }
 
 /** Adds someone from a group's members as a friend. */

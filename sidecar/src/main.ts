@@ -15,11 +15,14 @@ import * as notes from "./notes.ts";
 import * as people from "./people.ts";
 import { dataDir } from "./paths.ts";
 import * as session from "./session.ts";
+import * as square from "./square.ts";
 import * as stream from "./stream.ts";
 import * as stickers from "./stickers.ts";
 import * as talk from "./talk.ts";
 
 type Params = Record<string, unknown>;
+
+const inSquare = (params: Params) => square.isSquareChat(params.chatId);
 
 const methods: Record<string, (params: Params) => unknown> = {
   "ping": () => "pong",
@@ -39,21 +42,27 @@ const methods: Record<string, (params: Params) => unknown> = {
     await media.clearMedia();
     return result;
   },
-  "chats.list": () => talk.listChats(),
-  "chats.members": (params) => talk.chatMembers(params),
-  "messages.list": (params) => talk.listMessages(params),
-  "messages.send": (params) => talk.sendText(params),
-  "messages.sendSticker": (params) => talk.sendSticker(params),
-  "messages.sendFile": (params) => talk.sendFile(params),
-  "messages.markRead": (params) => talk.markRead(params),
-  "messages.readState": (params) => talk.readState(params),
-  "messages.react": (params) => talk.react(params),
-  "messages.unsend": (params) => talk.unsend(params),
+  "chats.list": async () => {
+    const [chats, communities] = await Promise.all([talk.listChats(), square.listChats()]);
+    return [...chats, ...communities];
+  },
+  "chats.groups": () => talk.allGroups(),
+  "chats.members": (params) => inSquare(params) ? square.chatMembers(params) : talk.chatMembers(params),
+  "messages.list": (params) => inSquare(params) ? square.listMessages(params) : talk.listMessages(params),
+  "messages.send": (params) => inSquare(params) ? square.sendText(params) : talk.sendText(params),
+  "messages.sendSticker": (params) => inSquare(params) ? square.sendSticker(params) : talk.sendSticker(params),
+  "messages.sendFile": (params) => inSquare(params) ? square.sendFile(params) : talk.sendFile(params),
+  "messages.markRead": (params) => inSquare(params) ? square.markRead(params) : talk.markRead(params),
+  "messages.readState": (params) => inSquare(params) ? square.readState(params) : talk.readState(params),
+  "messages.react": (params) => inSquare(params) ? square.react(params) : talk.react(params),
+  "messages.unsend": (params) => inSquare(params) ? square.unsend(params) : talk.unsend(params),
   "call.start": (params) => calls.startCall(session.requireClient(), params),
   "call.group": (params) => calls.groupCall(session.requireClient(), params),
   "call.answer": (params) => calls.answerCall(params),
   "call.hangup": (params) => calls.hangUp(params),
-  "people.profile": (params) => people.profile(session.requireClient(), params),
+  "people.profile": (params) =>
+    square.isSquareMember(params.mid) ? square.profile(params) : people.profile(session.requireClient(), params),
+  "people.friends": () => people.friends(session.requireClient()),
   "people.add": (params) => people.addFriend(session.requireClient(), params),
   "notes.list": (params) => notes.listNotes(session.requireClient(), params),
   "notes.comments": (params) => notes.listComments(session.requireClient(), params),
@@ -75,6 +84,7 @@ const methods: Record<string, (params: Params) => unknown> = {
 /** Notices: nothing is sent back, and they are not logged, since the sound comes 50 times a second. */
 const notices: Record<string, (params: Params) => void> = {
   "call.audio": (params) => calls.sendSound(params),
+  "chats.watch": (params) => square.watch(params),
   "shutdown": () => void shutDown(),
 };
 

@@ -12,7 +12,7 @@ export interface Profile {
 
 export interface ChatSummary {
   id: string;
-  type: "USER" | "GROUP" | "ROOM" | "OTHER";
+  type: "USER" | "GROUP" | "ROOM" | "SQUARE" | "OTHER";
   name: string;
   picture?: string;
   unread: number;
@@ -20,6 +20,9 @@ export interface ChatSummary {
   muted?: boolean;
   /** A chat with an official account, where LINE does not allow 收回. */
   official?: boolean;
+  /** A community's chat (SQUARE) with a name of its own: the name of the community. */
+  community?: string;
+  memberCount?: number;
   lastText: string;
   lastTime: number;
   /** The newest message's id, for marking the chat read without opening it. */
@@ -41,6 +44,20 @@ export interface PersonProfile {
   me?: boolean;
   friend?: boolean;
   blocked?: boolean;
+  official?: boolean;
+  /** Someone in a community, known only there: what they are in it. */
+  community?: string;
+}
+
+/** Someone in the friend list. */
+export interface Friend {
+  mid: string;
+  name: string;
+  /** Their own name, when this account has given them another. */
+  ownName?: string;
+  picture?: string;
+  status?: string;
+  favorite?: boolean;
   official?: boolean;
 }
 
@@ -131,6 +148,7 @@ export interface StickerInfo {
 export type ReactionKind = "NICE" | "LOVE" | "FUN" | "AMAZING" | "SAD" | "OMG" | "OTHER";
 
 export interface ReactionItem {
+  /** Empty when LINE does not say who, as in communities. */
   from: string;
   type: ReactionKind;
 }
@@ -201,6 +219,8 @@ export interface MessageItem {
   rich?: { url: string; markup: string };
   decryptFailed?: boolean;
   edited?: boolean;
+  /** Arrived long after it was sent: no notification. */
+  quiet?: boolean;
   createdTime: number;
   deliveredTime: number;
   /** The sender took it back (收回). */
@@ -317,6 +337,14 @@ export type LineEvent =
   | { event: "checked"; data: { chatId: string; messageId: string } }
   /** `from` reacted to a message (`type`), or took the reaction back (`type` null). */
   | { event: "reaction"; data: { chatId: string; messageId: string; from: string; type: ReactionKind | null } }
+  /** Every reaction to a message, where LINE only tells how many there are. */
+  | { event: "reactions"; data: { chatId: string; messageId: string; reactions: ReactionItem[] } }
+  /** A chat's line in the list, as it is now. */
+  | { event: "chat"; data: ChatSummary }
+  /** Chats have been added or removed. */
+  | { event: "chats.changed"; data: Record<string, never> }
+  /** Too much was missed in a chat: its messages have to be loaded again. */
+  | { event: "chat.reset"; data: { chatId: string } }
   /** A message was taken back by its sender. `chatId` can be empty when LINE does not say. */
   | { event: "unsend"; data: { chatId: string; messageId: string } }
   | { event: "call.state"; data: CallState }

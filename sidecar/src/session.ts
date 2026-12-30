@@ -117,6 +117,9 @@ export function requireClient(): Client {
   return client;
 }
 
+/** Whether this login is still the one in use. */
+export const isCurrent = (c: Client): boolean => client === c;
+
 export function myMid(c: Client): string {
   const mid = c.base.profile?.mid;
   if (!mid) throw new Error("沒有取得個人資料");

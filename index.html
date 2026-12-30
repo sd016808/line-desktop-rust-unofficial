@@ -65,9 +65,13 @@
           <button id="settings-btn" class="icon-btn" type="button" title="設定" aria-label="設定">⚙</button>
           <button id="logout-btn" type="button">登出</button>
         </header>
+        <div class="side-tabs" role="tablist">
+          <button id="tab-chats" type="button" role="tab" aria-selected="true" aria-controls="chat-list">聊天</button>
+          <button id="tab-friends" type="button" role="tab" aria-selected="false" aria-controls="friend-list">好友</button>
+        </div>
         <div class="sidebar-tools">
-          <input id="chat-search" type="search" placeholder="搜尋聊天" autocomplete="off" />
-          <div class="tools-row">
+          <input id="chat-search" type="search" placeholder="搜尋聊天和好友" autocomplete="off" />
+          <div id="chat-tools" class="tools-row">
             <label class="toggle" title="關閉後，打開聊天不會讓對方看到「已讀」">
               <input id="read-toggle" type="checkbox" /> 傳送已讀
             </label>
@@ -76,6 +80,8 @@
         </div>
         <ul id="chat-list" class="chat-list"></ul>
         <p id="list-status" class="list-status"></p>
+        <ul id="friend-list" class="chat-list" hidden></ul>
+        <p id="friend-status" class="list-status" hidden></p>
       </aside>
 
       <main class="chat">

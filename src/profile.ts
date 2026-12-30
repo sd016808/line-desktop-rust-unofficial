@@ -9,6 +9,8 @@ export interface ProfileHost {
   /** Opens the chat with a friend, also when it is not in the list. */
   openChat(person: PersonProfile): void;
   call(mid: string): void;
+  /** Somebody has become a friend. */
+  added(): void;
   /** Puts an @mention of this person into the message being written. */
   mention(person: { mid: string; name: string; picture?: string }): void;
   /** Draws text with LINE emoji and links. */
@@ -66,6 +68,7 @@ export function openProfile(known: KnownPerson): void {
     try {
       await request("people.add", { mid: known.mid, chatId: known.groupId });
       host.toast(`已把「${name.textContent}」加入好友`);
+      host.added();
       await load();
     } catch (e) {
       button.disabled = false;
@@ -94,7 +97,7 @@ export function openProfile(known: KnownPerson): void {
     own.textContent = person.ownName ? `原本的名字：${person.ownName}` : "";
     status.replaceChildren();
     if (person.status) host.drawText(status, { text: person.status, emojis: person.emojis });
-    const kind = person.blocked ? "已封鎖" : person.official ? "官方帳號" : !person.friend && !person.me ? "還不是好友" : "";
+    const kind = person.community ?? (person.blocked ? "已封鎖" : person.official ? "官方帳號" : !person.friend && !person.me ? "還不是好友" : "");
     if (kind) own.textContent = [own.textContent, kind].filter(Boolean).join("．");
 
     actions.replaceChildren();
@@ -104,7 +107,7 @@ export function openProfile(known: KnownPerson): void {
       if (!person.official && !person.blocked) {
         actions.append(action("phone", "語音通話", leave(() => host.call(person.mid))));
       }
-    } else if (known.groupId && !person.blocked) {
+    } else if (known.groupId && !person.blocked && !person.community) {
       const button = action("contact", "加入好友", () => void add(button));
       actions.append(button);
     }
